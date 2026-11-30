@@ -7,9 +7,10 @@
  * SSH destination parsing and authority encoding.
  *
  * A "destination" is the user@host:port form a user types or that lives in
- * ~/.ssh/config. An "authority" is the `ssh-remote+<token>` string VS Code
- * uses as the remote authority - it must survive lowercasing (VS Code
- * lowercases URI authorities), so the whole destination is hex-encoded.
+ * ~/.ssh/config. An "authority" is the `<prefix>+<token>` string VS Code
+ * uses as the remote authority (`ssh-remote` or `zygos-remote`) - it must
+ * survive lowercasing (VS Code lowercases URI authorities), so the whole
+ * destination is hex-encoded.
  *
  * Clean-room from open-remote-ssh's sshDestination.ts (MIT): same encoding
  * scheme, independent implementation.
@@ -66,7 +67,7 @@ export function formatSshDestination(d: SshDestination): string {
 }
 
 /**
- * Encode a destination as a hex blob for use in a `ssh-remote+<hex>` authority.
+ * Encode a destination as a hex blob for use in a `<prefix>+<hex>` authority.
  * JSON-encode then hex - robust against any character and survives VS Code's
  * authority lowercasing (hex is case-insensitive).
  */
@@ -95,8 +96,8 @@ export function decodeAuthority(hex: string): SshDestination {
 }
 
 /**
- * Split a full authority string `ssh-remote+<hex>` into the scheme and payload.
- * Returns null if the string is not an ssh-remote authority.
+ * Split a full authority string `<prefix>+<hex>` into the scheme and payload.
+ * Returns null if the string has no `+` separator.
  */
 export function parseAuthority(
   authority: string,

@@ -356,7 +356,7 @@ describe("SshRemoteResolver.resolve - error paths", () => {
   it("throws for an authority without +", async () => {
     await expect(
       resolver.resolve("invalid", { resolveAttempt: 1 }),
-    ).rejects.toThrow("Not an ssh-remote authority");
+    ).rejects.toThrow("Not an SSH authority");
   });
 
   it("throws for an authority with empty payload", async () => {
@@ -379,7 +379,7 @@ describe("SshRemoteResolver.resolveExecServer - error paths", () => {
   it("throws for an authority without +", async () => {
     await expect(
       resolver.resolveExecServer("invalid", { resolveAttempt: 1 }),
-    ).rejects.toThrow("Not an ssh-remote authority");
+    ).rejects.toThrow("Not an SSH authority");
   });
 });
 
@@ -1025,20 +1025,39 @@ describe("registerResolver", () => {
     );
   });
 
-  it("registers the resolver under ssh-remote scheme", () => {
+  it("registers the resolver under the given schemes", () => {
     const fakeContext = {
       extensionPath: "/ext",
       globalStorageUri: { fsPath: "/ext/storage" },
       subscriptions: [] as Array<{ dispose(): void }>,
     };
-    const resolver = registerResolver(fakeContext as any, noopLogger as any);
-    expect(registeredResolvers["ssh-remote"]).toBeDefined();
-    const reg = registeredResolvers["ssh-remote"] as any;
-    expect(typeof reg.resolve).toBe("function");
-    expect(typeof reg.resolveExecServer).toBe("function");
+    const resolver = registerResolver(fakeContext as any, noopLogger as any, [
+      "ssh-remote",
+      "zygos-remote",
+    ]);
+    for (const scheme of ["ssh-remote", "zygos-remote"]) {
+      expect(registeredResolvers[scheme]).toBeDefined();
+      const reg = registeredResolvers[scheme] as any;
+      expect(typeof reg.resolve).toBe("function");
+      expect(typeof reg.resolveExecServer).toBe("function");
+    }
     // Subscription should be registered for cleanup.
     expect(fakeContext.subscriptions.length).toBe(1);
     // Disposing the subscription should call resolver.dispose.
+    resolver.dispose();
+  });
+
+  it("registers only the schemes it is given", () => {
+    const fakeContext = {
+      extensionPath: "/ext",
+      globalStorageUri: { fsPath: "/ext/storage" },
+      subscriptions: [] as Array<{ dispose(): void }>,
+    };
+    const resolver = registerResolver(fakeContext as any, noopLogger as any, [
+      "zygos-remote",
+    ]);
+    expect(registeredResolvers["zygos-remote"]).toBeDefined();
+    expect(registeredResolvers["ssh-remote"]).toBeUndefined();
     resolver.dispose();
   });
 });

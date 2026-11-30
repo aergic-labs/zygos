@@ -139,23 +139,28 @@ export class FolderHistoryManager {
 /**
  * Capture the current workspace folders into history. Filters
  * `vscode.workspace.workspaceFolders` to `vscode-remote` URIs whose
- * authority starts with `remoteNamePrefix` (e.g. `"ssh-remote"`,
- * `"artizo-container"`) and adds them. Idempotent, fire-and-forget: errors
- * are swallowed so a failed capture never fails activation or the open path.
+ * authority starts with one of `remoteNamePrefixes` (e.g. `"ssh-remote"`,
+ * `"zygos-remote"`, `"artizo-container"`) and adds them. Idempotent,
+ * fire-and-forget: errors are swallowed so a failed capture never fails
+ * activation or the open path.
  *
  * The tier check is the caller's job; this helper only filters by URI
  * authority prefix.
  */
 export async function captureCurrentWorkspace(
   history: FolderHistoryManager,
-  remoteNamePrefix: string,
+  remoteNamePrefixes: string | readonly string[],
 ): Promise<void> {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) return;
+  const prefixes =
+    typeof remoteNamePrefixes === "string"
+      ? [remoteNamePrefixes]
+      : remoteNamePrefixes;
   const descriptors: FolderDescriptor[] = [];
   for (const f of folders) {
     const d = FolderDescriptor.fromUri(f.uri);
-    if (d && d.remote.startsWith(remoteNamePrefix)) {
+    if (d && prefixes.some((p) => d.remote.startsWith(p))) {
       descriptors.push(d);
     }
   }

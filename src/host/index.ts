@@ -21,7 +21,8 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import type { Logger } from "../common/logger";
 import { getConfigPath, sshSettings } from "../ssh/sshConfig";
-import { encodeAuthority, parseSshDestination } from "../ssh/destination";
+import { parseSshDestination } from "../ssh/destination";
+import { buildAuthority, isZygosScheme } from "../ssh/authority";
 import { detectPlatform, getProductInfo } from "../platform";
 import { buildServerDownloadUrl, downloadUrlLogMessage } from "../remote/url";
 import { REMOTE_DIR_NAME } from "../remote/busybox";
@@ -43,23 +44,58 @@ export function registerHostCommands(
 ): void {
   // --- Tree view ---
   const treeProvider = new SshHostTreeProvider(logger, folderHistory);
-  // The SSH Targets view is contributed with remoteName: "ssh-remote", so it
-  // only has a view descriptor in local windows and ssh-remote windows.
-  // In a devcontainer child window the view is not contributed, and
-  // createTreeView would toast "No view is registered with id: zygos.hosts".
-  // zygos can still activate there because artizo's resolver chains through
-  // resolveAuthority('ssh-remote+...'), firing onResolveRemoteAuthority:ssh-remote
-  // in the devcontainer exthost. Gate the view registration on the window's
+  // The SSH Targets view is contributed with remoteName
+  // ["ssh-remote", "zygos-remote"], so it only has a view descriptor in
+  // local windows and in either of those remote windows. In a devcontainer
+  // child window the view is not contributed, and createTreeView would
+  // toast "No view is registered with id: zygos.hosts". zygos can still
+  // activate there because artizo's resolver chains through
+  // resolveAuthority('<prefix>+...'), firing onResolveRemoteAuthority in
+  // the devcontainer exthost. Gate the view registration on the window's
   // own remote authority to avoid the toast.
   const remoteName = vscode.env.remoteName;
   const viewContributedHere =
-    remoteName === undefined || remoteName === "ssh-remote";
+    remoteName === undefined || isZygosScheme(remoteName);
+  const viewLog = (msg: string): void => {
+    const authority = (vscode.env as { remoteAuthority?: string })
+      .remoteAuthority;
+    logger.info(
+      `[view] ${msg} remoteName=${remoteName ?? "local"} authority=${authority ?? "none"} folders=${vscode.workspace.workspaceFolders?.length ?? 0} at=${new Date().toISOString()}`,
+    );
+  };
   if (viewContributedHere) {
-    const treeView = vscode.window.createTreeView("zygos.hosts", {
-      treeDataProvider: treeProvider,
-      showCollapseAll: true,
-    });
-    context.subscriptions.push(treeView);
+    let registered = false;
+    const registerView = (): void => {
+      if (registered) return;
+      registered = true;
+      const treeView = vscode.window.createTreeView("zygos.hosts", {
+        treeDataProvider: treeProvider,
+        showCollapseAll: true,
+      });
+      context.subscriptions.push(treeView);
+      viewLog("createTreeView zygos.hosts done");
+      context.subscriptions.push(
+        treeView.onDidChangeVisibility((e) => viewLog(`visibility=${e.visible}`)),
+      );
+    };
+
+    // Untrusted workspaces also toast: the view descriptor is not there until
+    // trust is granted, and the main thread only binds the provider on success,
+    // so registering early leaves the view unbound for the whole session.
+    // Register on grant instead. Trust is granted in the same window, no reload.
+    if (vscode.workspace.isTrusted) {
+      registerView();
+    } else {
+      logger.info(
+        "[host] workspace untrusted; deferring zygos.hosts view registration",
+      );
+      context.subscriptions.push(
+        vscode.workspace.onDidGrantWorkspaceTrust(() => {
+          viewLog("workspace trust granted; registering view");
+          registerView();
+        }),
+      );
+    }
   } else {
     logger.info(
       `[host] skipping zygos.hosts tree view registration (remoteName=${remoteName || "none"})`,
@@ -164,7 +200,7 @@ export function registerHostCommands(
       async (item: HostItem) => {
         if (!item) return;
         const dest = await item.resolveDestination();
-        const authority = `ssh-remote+${encodeAuthority(dest)}`;
+        const authority = buildAuthority(dest);
         await vscode.commands.executeCommand("vscode.newWindow", {
           remoteAuthority: authority,
           reuseWindow: false,
@@ -331,7 +367,7 @@ async function runConnect(
   if (!hostInput) return;
 
   const dest = parseSshDestination(hostInput);
-  const authority = `ssh-remote+${encodeAuthority(dest)}`;
+  const authority = buildAuthority(dest);
 
   logger.info(`Connecting to ${hostInput} -> ${authority}`);
   // Use vscode.newWindow with remoteAuthority (like the official Remote-SSH

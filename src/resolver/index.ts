@@ -4,7 +4,8 @@
  */
 
 /**
- * Remote authority resolver for `ssh-remote+<hex>` authorities.
+ * Remote authority resolver for zygos authorities (`ssh-remote+<hex>` and
+ * `zygos-remote+<hex>`).
  *
  * `resolve()` returns a `ManagedResolvedAuthority` with a `makeConnection()`
  * factory returning a `ManagedMessagePassing` (duplex byte stream). Core sends
@@ -85,7 +86,7 @@ const TRANSPORT_IDLE_TIMEOUT_MS = 120_000;
  *  `MonitoredConnection` fields in place; `makeConnection()` reads
  *  `socksPort` per call. */
 interface SharedTransport extends MonitoredConnection {
-  /** Authority key (e.g. `ssh-remote+<hex>`). */
+  /** Authority key (e.g. `ssh-remote+<hex>` or `zygos-remote+<hex>`). */
   authority: string;
   /** Remote HOME (probed). */
   home: string;
@@ -284,7 +285,7 @@ export class SshRemoteResolver {
   }> {
     const parsed = parseAuthority(authority);
     if (!parsed) {
-      throw new Error(`Not an ssh-remote authority: ${authority}`);
+      throw new Error(`Not an SSH authority: ${authority}`);
     }
 
     const dest = decodeAuthority(parsed.payload);
@@ -1074,7 +1075,7 @@ export class SshRemoteResolver {
 
     const parsed = parseAuthority(authority);
     if (!parsed) {
-      throw new Error(`Not an ssh-remote authority: ${authority}`);
+      throw new Error(`Not an SSH authority: ${authority}`);
     }
 
     const dest = decodeAuthority(parsed.payload);
@@ -1692,6 +1693,7 @@ export function registerLabelFormatter(
 export function registerResolver(
   context: vscode.ExtensionContext,
   logger: Logger,
+  prefixes: readonly string[],
 ): SshRemoteResolver {
   const storageDir = context.globalStorageUri.fsPath;
   const sshSessionDataDir = path.join(storageDir, "sshSession");
@@ -1710,17 +1712,19 @@ export function registerResolver(
     sshSessionDeps,
   );
 
-  // Register the resolver. The proposed API is:
-  //   vscode.workspace.registerRemoteAuthorityResolver("ssh-remote", resolver)
-  // The resolver needs `resolve(authority, context)` returning a ResolvedAuthority.
-  (vscode.workspace as any).registerRemoteAuthorityResolver("ssh-remote", {
-    resolve: (authority: string, context: { resolveAttempt: number }) =>
-      resolver.resolve(authority, context),
-    resolveExecServer: (
-      authority: string,
-      context: { resolveAttempt: number; execServer?: unknown },
-    ) => resolver.resolveExecServer(authority, context),
-  });
+  // Register the resolver for the prefixes zygos is allowed to own. The
+  // caller passes only the free ones; registering a prefix another
+  // extension already owns is a first-wins race and can hijack it.
+  for (const prefix of prefixes) {
+    (vscode.workspace as any).registerRemoteAuthorityResolver(prefix, {
+      resolve: (authority: string, context: { resolveAttempt: number }) =>
+        resolver.resolve(authority, context),
+      resolveExecServer: (
+        authority: string,
+        context: { resolveAttempt: number; execServer?: unknown },
+      ) => resolver.resolveExecServer(authority, context),
+    });
+  }
 
   context.subscriptions.push({ dispose: () => resolver.dispose() });
 

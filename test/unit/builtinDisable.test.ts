@@ -5,8 +5,10 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import {
-  checkForConflicts,
+  chooseAuthorityPrefix,
+  clearConflict,
   findConflictingExtensions,
+  reportConflict,
   showConflictInfo,
   CONFLICT_CONTEXT_KEY,
 } from "../../src/builtin-disable";
@@ -22,14 +24,16 @@ import {
 import type { PlatformAdapter } from "../../src/platform/types";
 import { Logger } from "../../src/common/logger";
 
-function makePlatform(ids: string[]): PlatformAdapter {
+function makePlatform(
+  byPrefix: Record<string, string[]> = {},
+): PlatformAdapter {
   return {
     name: "TestIDE",
     dataFolderName: ".test-ide",
     serverDataFolderName: ".test-server",
     serverApplicationName: "test-server",
     getServerDownloadUrl: () => ({ url: "https://example.com", type: "auto" }),
-    getConflictingSshExtensionIds: () => ids,
+    getConflictingExtensionIds: (prefix: string) => byPrefix[prefix] ?? [],
   } as unknown as PlatformAdapter;
 }
 
@@ -47,32 +51,82 @@ describe("builtin-disable", () => {
   it("findConflictingExtensions returns only installed candidates", () => {
     installedExtensions.push({ id: "ms-vscode.remote-ssh", extensionPath: "/x" });
     const found = findConflictingExtensions(
-      makePlatform(["ms-vscode.remote-ssh", "other.ssh"]),
+      makePlatform({ "ssh-remote": ["ms-vscode.remote-ssh", "other.ssh"] }),
       logger,
+      "ssh-remote",
     );
     expect(found).toEqual(["ms-vscode.remote-ssh"]);
   });
 
   it("findConflictingExtensions is empty when the platform lists none", () => {
-    expect(findConflictingExtensions(makePlatform([]), logger)).toEqual([]);
+    expect(
+      findConflictingExtensions(makePlatform(), logger, "ssh-remote"),
+    ).toEqual([]);
   });
 
-  it("sets the context key false when there is no conflict", async () => {
-    const ids = await checkForConflicts(makePlatform([]), logger);
-    expect(ids).toEqual([]);
+  it("chooses ssh-remote and registers both when both are free", () => {
+    const choice = chooseAuthorityPrefix(makePlatform(), logger);
+    expect(choice).toEqual({
+      prefix: "ssh-remote",
+      conflictIds: [],
+      registerPrefixes: ["ssh-remote", "zygos-remote"],
+    });
+  });
+
+  it("registers only ssh-remote when zygos-remote is taken", () => {
+    installedExtensions.push({ id: "other.zygos", extensionPath: "/y" });
+    const choice = chooseAuthorityPrefix(
+      makePlatform({ "zygos-remote": ["other.zygos"] }),
+      logger,
+    );
+    expect(choice).toEqual({
+      prefix: "ssh-remote",
+      conflictIds: [],
+      registerPrefixes: ["ssh-remote"],
+    });
+  });
+
+  it("falls back to zygos-remote and registers only it when ssh-remote is taken", () => {
+    installedExtensions.push({ id: "ms-vscode.remote-ssh", extensionPath: "/x" });
+    const choice = chooseAuthorityPrefix(
+      makePlatform({ "ssh-remote": ["ms-vscode.remote-ssh"] }),
+      logger,
+    );
+    expect(choice).toEqual({
+      prefix: "zygos-remote",
+      conflictIds: [],
+      registerPrefixes: ["zygos-remote"],
+    });
+  });
+
+  it("reports a conflict and registers nothing when both are taken", () => {
+    installedExtensions.push(
+      { id: "ms-vscode.remote-ssh", extensionPath: "/x" },
+      { id: "other.zygos", extensionPath: "/y" },
+    );
+    const choice = chooseAuthorityPrefix(
+      makePlatform({
+        "ssh-remote": ["ms-vscode.remote-ssh"],
+        "zygos-remote": ["other.zygos"],
+      }),
+      logger,
+    );
+    expect(choice.prefix).toBe("ssh-remote");
+    expect(choice.conflictIds).toEqual(["ms-vscode.remote-ssh", "other.zygos"]);
+    expect(choice.registerPrefixes).toEqual([]);
+  });
+
+  it("clearConflict sets the context key false", async () => {
+    await clearConflict();
     expect(executedCommands).toContainEqual({
       command: "setContext",
       args: [CONFLICT_CONTEXT_KEY, false],
     });
   });
 
-  it("sets the context key true and shows the popup on conflict", async () => {
+  it("reportConflict sets the context key true and shows the popup", async () => {
     installedExtensions.push({ id: "ms-vscode.remote-ssh", extensionPath: "/x" });
-    const ids = await checkForConflicts(
-      makePlatform(["ms-vscode.remote-ssh"]),
-      logger,
-    );
-    expect(ids).toEqual(["ms-vscode.remote-ssh"]);
+    await reportConflict(["ms-vscode.remote-ssh"], logger);
     expect(executedCommands).toContainEqual({
       command: "setContext",
       args: [CONFLICT_CONTEXT_KEY, true],

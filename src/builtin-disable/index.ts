@@ -6,16 +6,20 @@
 import * as vscode from "vscode";
 import type { PlatformAdapter } from "../platform/types";
 import type { Logger } from "../common/logger";
+import { SSH_REMOTE, ZYGOS_REMOTE } from "../ssh/authority";
 
 /**
- * Detect conflicting SSH-remote extensions and set a context key
- * that gates zygos commands in the palette.
+ * Detect conflicting SSH-remote extensions and pick the authority prefix
+ * zygos uses.
  *
  * No globalState, no settings.json writing, no auto-disable.
  * The source of truth is always "is there an extension declaring
- * onResolveRemoteAuthority:ssh-remote right now?".
+ * onResolveRemoteAuthority:<prefix> right now?".
  *
- * When a conflict is found:
+ * zygos serves two prefixes: `ssh-remote` (default) and `zygos-remote`
+ * (fallback). At activation it uses `ssh-remote` if free, else
+ * `zygos-remote` if free. Only when both are taken does it report a
+ * conflict:
  *   - Sets `zygos.conflict = true` context key (hides all zygos
  *     commands except zygos.showConflictInfo)
  *   - Shows a popup naming the conflicting extension(s) with a
@@ -29,37 +33,82 @@ import type { Logger } from "../common/logger";
 /** Context key set when a conflict is detected. */
 export const CONFLICT_CONTEXT_KEY = "zygos.conflict";
 
+/** Result of picking the authority prefix for new windows. */
+export interface AuthorityChoice {
+  /** Prefix to use for new windows. */
+  prefix: string;
+  /** Conflicting extension IDs. Non-empty only when both prefixes are taken. */
+  conflictIds: string[];
+  /** Prefixes to register the resolver for. Only the free ones. */
+  registerPrefixes: string[];
+}
+
 /**
- * Check for conflicts at activation. Returns the list of conflicting
- * extension IDs (empty if none). Also sets the context key and shows
- * a popup if conflicts are found.
+ * Pick the authority prefix for new windows and the prefixes to register.
+ * Synchronous: the tree view registers before any async work and must build
+ * the right authorities from its first render.
+ *
+ * 1. `ssh-remote` free -> use it. Register `ssh-remote`, plus `zygos-remote`
+ *    if that is free too.
+ * 2. `ssh-remote` taken, `zygos-remote` free -> use `zygos-remote`. Register
+ *    only `zygos-remote`; registering a taken prefix would race its owner.
+ * 3. Both taken -> keep `ssh-remote` and report the conflict. Register none.
  */
-export async function checkForConflicts(
+export function chooseAuthorityPrefix(
   platform: PlatformAdapter,
   logger: Logger,
-): Promise<string[]> {
-  const ids = findConflictingExtensions(platform, logger);
-  if (ids.length === 0) {
-    logger.info("[conflict] no conflicting SSH extensions found");
-    await vscode.commands.executeCommand(
-      "setContext",
-      CONFLICT_CONTEXT_KEY,
-      false,
-    );
-    return [];
-  }
+): AuthorityChoice {
+  const sshIds = findConflictingExtensions(platform, logger, SSH_REMOTE);
+  const zygosIds = findConflictingExtensions(platform, logger, ZYGOS_REMOTE);
+  const sshFree = sshIds.length === 0;
+  const zygosFree = zygosIds.length === 0;
 
-  const list = ids.join(", ");
-  logger.info(`[conflict] conflicting SSH extensions: ${list}`);
+  if (sshFree) {
+    logger.info("[conflict] ssh-remote is free");
+    return {
+      prefix: SSH_REMOTE,
+      conflictIds: [],
+      registerPrefixes: zygosFree ? [SSH_REMOTE, ZYGOS_REMOTE] : [SSH_REMOTE],
+    };
+  }
+  if (zygosFree) {
+    logger.info(
+      `[conflict] ssh-remote taken by ${sshIds.join(", ")}; using zygos-remote`,
+    );
+    return {
+      prefix: ZYGOS_REMOTE,
+      conflictIds: [],
+      registerPrefixes: [ZYGOS_REMOTE],
+    };
+  }
+  const ids = [...new Set([...sshIds, ...zygosIds])];
+  logger.info(`[conflict] both prefixes taken: ${ids.join(", ")}`);
+  return { prefix: SSH_REMOTE, conflictIds: ids, registerPrefixes: [] };
+}
+
+/**
+ * Set the conflict context key and show the popup. Call only when
+ * `chooseAuthorityPrefix` returned a non-empty `conflictIds`.
+ */
+export async function reportConflict(
+  conflictIds: string[],
+  logger: Logger,
+): Promise<void> {
   await vscode.commands.executeCommand(
     "setContext",
     CONFLICT_CONTEXT_KEY,
     true,
   );
+  showConflictPopup(conflictIds, logger);
+}
 
-  showConflictPopup(ids, logger);
-
-  return ids;
+/** Clear the conflict context key when no conflict was found. */
+export async function clearConflict(): Promise<void> {
+  await vscode.commands.executeCommand(
+    "setContext",
+    CONFLICT_CONTEXT_KEY,
+    false,
+  );
 }
 
 /**
@@ -93,9 +142,10 @@ function writeConflictDetails(ids: string[], logger: Logger): void {
     "",
     `Conflicting extension(s): ${list}`,
     "",
-    "Zygos and the extension(s) above both register a resolver for the",
-    "'ssh-remote' authority. VS Code only allows one - the first to activate",
-    "wins, the rest are silently ignored.",
+    "Zygos registers resolvers for 'ssh-remote' and 'zygos-remote'. The",
+    "extension(s) above also claim both, so there is no free authority for",
+    "Zygos to use. VS Code only allows one resolver per authority - the",
+    "first to activate wins, the rest are silently ignored.",
     "",
     "On some forks (e.g. Trae), the built-in SSH extension activates first",
     "and is protected - it cannot be disabled via settings or the UI.",
@@ -137,22 +187,23 @@ function writeConflictDetails(ids: string[], logger: Logger): void {
 }
 
 /**
- * Find extensions that declare onResolveRemoteAuthority:ssh-remote
- * in their activationEvents and are currently installed.
+ * Find extensions that declare `onResolveRemoteAuthority:<prefix>` in
+ * their activationEvents and are currently installed.
  */
 export function findConflictingExtensions(
   platform: PlatformAdapter,
   logger: Logger,
+  prefix: string,
 ): string[] {
-  const ids = platform.getConflictingSshExtensionIds?.() ?? [];
+  const ids = platform.getConflictingExtensionIds?.(prefix) ?? [];
   if (ids.length === 0) {
-    logger.info("[conflict] getConflictingSshExtensionIds returned none");
+    logger.info(`[conflict] getConflictingExtensionIds(${prefix}) returned none`);
     return [];
   }
 
   const present = ids.filter((id) => !!vscode.extensions.getExtension(id));
   logger.info(
-    `[conflict] candidates=${ids.join(",")} present=${present.join(",")}`,
+    `[conflict] ${prefix} candidates=${ids.join(",")} present=${present.join(",")}`,
   );
   return present;
 }

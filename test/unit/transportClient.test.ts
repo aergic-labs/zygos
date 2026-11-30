@@ -210,6 +210,24 @@ describe.skipIf(!hasGo)("TransportClient (Go server)", () => {
     expect(fs.readFileSync(path.join(dest, "sub", "nested.txt"), "utf-8")).toBe("nested\n");
   });
 
+  it("extract treats a leading ./ as a component (VSCodium REH layout)", async () => {
+    const dest = path.join(tmpDir, "extract-dot-rooted");
+    fs.rmSync(dest, { recursive: true, force: true });
+    const tarGz = makeTarGz([
+      { name: ".", type: "dir" },
+      { name: "./bin", type: "dir" },
+      { name: "./bin/codium-server", type: "file", content: "launcher\n" },
+      { name: "./out", type: "dir" },
+      { name: "./out/server-main.js", type: "file", content: "main\n" },
+    ]);
+    await client.extract(dest, 1, tarGz);
+    expect(fs.readFileSync(path.join(dest, "bin", "codium-server"), "utf-8")).toBe("launcher\n");
+    expect(fs.readFileSync(path.join(dest, "out", "server-main.js"), "utf-8")).toBe("main\n");
+    // Neither file may be flattened to the top level.
+    expect(fs.existsSync(path.join(dest, "codium-server"))).toBe(false);
+    expect(fs.existsSync(path.join(dest, "server-main.js"))).toBe(false);
+  });
+
   it("extract neutralizes a tarball entry that tries to escape dest with ..", async () => {
     const dest = path.join(tmpDir, "extract-escape");
     fs.rmSync(dest, { recursive: true, force: true });

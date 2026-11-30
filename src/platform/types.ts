@@ -44,11 +44,11 @@ export interface PlatformAdapter extends DownloadAdapter {
   isValidRuntime(): boolean;
 
   /**
-   * IDs of extensions that declare onResolveRemoteAuthority:ssh-remote,
-   * conflicting with zygos. Scans installed extensions at activation.
-   * Empty array if none found.
+   * IDs of extensions that declare `onResolveRemoteAuthority:<prefix>`,
+   * conflicting with zygos on that authority. Scans installed extensions
+   * at activation. Empty array if none found.
    */
-  getConflictingSshExtensionIds?(): string[];
+  getConflictingExtensionIds?(prefix: string): string[];
 
   /**
    * Checksum configuration for the detected fork. Returns undefined if

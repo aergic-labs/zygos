@@ -11,7 +11,14 @@ import { detectPlatform, getProductInfo, readProductJson } from "./platform";
 import { Logger } from "./common/logger";
 import { disposeSocketDir } from "./common/temp";
 import { cacheDir } from "./common/appDirs";
-import { checkForConflicts, showConflictInfo, findConflictingExtensions } from "./builtin-disable";
+import {
+  chooseAuthorityPrefix,
+  clearConflict,
+  findConflictingExtensions,
+  reportConflict,
+  showConflictInfo,
+  type AuthorityChoice,
+} from "./builtin-disable";
 import { checkArgvAndPromptRestart } from "./platform/argv";
 import { registerHostCommands } from "./host";
 import { registerResolver } from "./resolver";
@@ -25,6 +32,14 @@ import { initCache, disposeCache } from "./ssh/askpassCache";
 import { initSshSessionSecret, disposeSshSessionSecret, sshSessionSecretReady } from "./ssh/sshSessionSecret";
 import { initVscodiumFeed } from "./remote/vscodiumFeed";
 import { configureDownloadCache, maybePruneCache } from "./remote/download";
+import {
+  currentResolverScheme,
+  isZygosScheme,
+  setAuthorityPrefix,
+  SSH_REMOTE,
+  ZYGOS_PREFIXES,
+  ZYGOS_REMOTE,
+} from "./ssh/authority";
 
 // Build-time flag determines the published extension name.
 declare const HAS_KIRO_ADAPTER: boolean;
@@ -49,18 +64,53 @@ export async function activate(
     return;
   }
 
+  // Pick the authority prefix before the tree view registers, so it
+  // builds authorities with the right scheme from its first render.
+  // `ssh-remote` is preferred; `zygos-remote` is the fallback when
+  // another extension owns `ssh-remote`. Only when both are taken is
+  // there a hard conflict. Conflict detection is apex-only; remote
+  // contexts have no resolver conflict, and Kiro has no conflicting
+  // extensions.
+  const checkConflicts = HAS_VSCODIUM_ADAPTER && !vscode.env.remoteName;
+  let authorityChoice: AuthorityChoice;
+  if (checkConflicts) {
+    authorityChoice = chooseAuthorityPrefix(platform, logger);
+  } else {
+    // Not the apex local window: register only the scheme this window
+    // needs. A plain SSH window uses its own scheme; a devcontainer
+    // window uses the chained parent's scheme.
+    let remoteAuthority: string | undefined;
+    try {
+      remoteAuthority = (vscode.env as { remoteAuthority?: string })
+        .remoteAuthority;
+    } catch {
+      remoteAuthority = undefined;
+    }
+    const scheme = currentResolverScheme(
+      vscode.env.remoteName,
+      remoteAuthority,
+    );
+    authorityChoice = {
+      prefix: scheme,
+      conflictIds: [],
+      registerPrefixes: [scheme],
+    };
+  }
+  setAuthorityPrefix(authorityChoice.prefix);
+
   // Register the host tree view synchronously before any async work.
   // VS Code restores view state early in window init; if createTreeView
   // hasn't run yet when it tries, it shows "No view is registered with
-  // id: zygos.hosts". The view is declared with remoteName: "ssh-remote"
-  // so VS Code only shows it on the apex or in an ssh-remote window; we
-  // register unconditionally so the early probe always finds the provider.
+  // id: zygos.hosts". The view is declared with remoteName
+  // ["ssh-remote", "zygos-remote"] so VS Code only shows it on the apex
+  // or in one of those remote windows; we register unconditionally so the
+  // early probe always finds the provider.
   //
   // Recent-folder history for the SSH Targets tree. Namespaced per
   // extension so it never collides with artizo's container history when
   // both are installed in the same IDE. zygos is extensionKind ["ui"], so
   // it only runs on the apex, even inside an SSH remote window. There,
-  // workspaceFolders are `vscode-remote://ssh-remote+<hex>/path` URIs,
+  // workspaceFolders are `vscode-remote://<prefix>+<hex>/path` URIs,
   // exactly what the shared `captureCurrentWorkspace` helper filters for.
   // It writes to the APEX globalState, the same store the tree reads, so
   // recent folders appear on the client where the SSH Targets tree lives,
@@ -77,8 +127,8 @@ export async function activate(
   // already open), and whenever the workspace folders change. Fire-and-
   // forget: never fail activation.
   const capture = (): void => {
-    if (vscode.env.remoteName !== "ssh-remote") return;
-    void captureCurrentWorkspace(folderHistory, "ssh-remote").catch((err) =>
+    if (!isZygosScheme(vscode.env.remoteName)) return;
+    void captureCurrentWorkspace(folderHistory, ZYGOS_PREFIXES).catch((err) =>
       logger.info(
         `[history] capture failed: ${err instanceof Error ? err.message : String(err)}`,
       ),
@@ -107,13 +157,13 @@ export async function activate(
     forkTemplates: FORK_TEMPLATES,
   });
 
-  // Check for conflicting SSH-remote extensions before anything else.
-  // Only on apex; remote/ssh/devcontainer contexts have no resolver
-  // conflict. Kiro does not have conflicting extensions.
-  let conflictIds: string[] = [];
-  if (HAS_VSCODIUM_ADAPTER && !vscode.env.remoteName) {
-    conflictIds = await checkForConflicts(platform, logger);
-    if (conflictIds.length > 0) {
+  // Report a hard conflict (both prefixes taken). Only on apex;
+  // remote/ssh/devcontainer contexts have no resolver conflict. Kiro
+  // does not have conflicting extensions.
+  if (checkConflicts) {
+    if (authorityChoice.conflictIds.length > 0) {
+      const conflictIds = authorityChoice.conflictIds;
+      await reportConflict(conflictIds, logger);
       // Register the conflict info command so the user has one
       // visible command explaining why zygos is inactive.
       context.subscriptions.push(
@@ -126,8 +176,9 @@ export async function activate(
       // disables the conflicting extension.
       context.subscriptions.push(
         vscode.extensions.onDidChange(async () => {
-          const ids = findConflictingExtensions(platform, logger);
-          if (ids.length === 0) {
+          const ssh = findConflictingExtensions(platform, logger, SSH_REMOTE);
+          const zygos = findConflictingExtensions(platform, logger, ZYGOS_REMOTE);
+          if (ssh.length === 0 || zygos.length === 0) {
             logger.info("[conflict] resolved, reloading...");
             void vscode.commands.executeCommand(
               "workbench.action.reloadWindow",
@@ -138,6 +189,7 @@ export async function activate(
       logger.info("[activate] resolver not registered due to conflict");
       return;
     }
+    await clearConflict();
   }
 
   // Patch argv.json to enable proposed APIs (resolvers, contribViewsRemote).
@@ -214,8 +266,14 @@ export async function activate(
   // Register the authority resolver.
   let resolver: ReturnType<typeof registerResolver> | undefined;
   try {
-    resolver = registerResolver(context, logger);
-    logger.info("[activate] resolver registered for ssh-remote");
+    resolver = registerResolver(
+      context,
+      logger,
+      authorityChoice.registerPrefixes,
+    );
+    logger.info(
+      `[activate] resolver registered for ${authorityChoice.registerPrefixes.join(", ") || "none"}`,
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     logger.error(`[activate] failed to register resolver: ${msg}`);

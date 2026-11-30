@@ -290,6 +290,42 @@ describe("captureCurrentWorkspace", () => {
     }
   });
 
+  it("captures folders matching any of several prefixes", async () => {
+    const m = fakeMemento();
+    const h = new FolderHistoryManager({ state: m, keyPrefix: "test" });
+    const orig = vscode.workspace.workspaceFolders;
+    (vscode.workspace as any).workspaceFolders = [
+      {
+        uri: vscode.Uri.parse("vscode-remote://ssh-remote+aaa/home/user/proj"),
+        name: "proj",
+        index: 0,
+      },
+      {
+        uri: vscode.Uri.parse(
+          "vscode-remote://zygos-remote+bbb/home/user/other",
+        ),
+        name: "other",
+        index: 1,
+      },
+      {
+        uri: vscode.Uri.parse(
+          "vscode-remote://artizo-container+ccc/workspaces/app",
+        ),
+        name: "app",
+        index: 2,
+      },
+    ];
+    try {
+      await captureCurrentWorkspace(h, ["ssh-remote", "zygos-remote"]);
+      expect(h.getRemotes().sort()).toEqual([
+        "ssh-remote+aaa",
+        "zygos-remote+bbb",
+      ]);
+    } finally {
+      (vscode.workspace as any).workspaceFolders = orig;
+    }
+  });
+
   it("ignores folders whose authority doesn't match the prefix", async () => {
     const m = fakeMemento();
     const h = new FolderHistoryManager({ state: m, keyPrefix: "test" });

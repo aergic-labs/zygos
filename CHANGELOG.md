@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.10.0]
+
+### Added
+
+- Zygos falls back to a `zygos-remote` authority when another extension already owns `ssh-remote` (e.g. Trae's built-in SSH), instead of going inactive. The SSH Targets view is contributed for both authorities and recent-folder history tracks both. A hard conflict is reported only when both prefixes are taken.
+
+### Fixed
+
+- The Go transport's tarball extraction now counts a leading `./` as a path component, matching GNU `tar --strip-components`. VSCodium REH tarballs (rooted at `./`) no longer extract flattened, which had left the server install broken and the connection failing.
+- Opening a folder over SSH before trusting it no longer toasts `No view is registered with id: zygos.hosts`, and the SSH Targets view registers when trust is granted instead of staying unbound until a reload.
+
 ## [0.9.6]
 
 ### Changed

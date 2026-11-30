@@ -2,7 +2,7 @@
   "name": "zygos",
   "displayName": "Zygos Remote SSH",
   "description": "Connect to any remote machine via SSH. Open folders on remote hosts, run a full IDE-backed server, and chain into devcontainers - all over a stock ssh binary.",
-  "version": "0.9.6",
+  "version": "0.10.0",
   "publisher": "aergic",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -23,7 +23,8 @@
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onResolveRemoteAuthority:ssh-remote"
+    "onResolveRemoteAuthority:ssh-remote",
+    "onResolveRemoteAuthority:zygos-remote"
   ],
   "contributes": {
     "commands": [
@@ -110,7 +111,7 @@
         {
           "id": "zygos.hosts",
           "name": "SSH Targets",
-          "remoteName": "ssh-remote",
+          "remoteName": ["ssh-remote", "zygos-remote"],
           "group": "targets@1"
         }
       ]

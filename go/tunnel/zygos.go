@@ -252,6 +252,25 @@ type extractArgs struct {
 	StripComponents int    `json:"stripComponents"`
 }
 
+// stripComponents drops the first n path components from a tar entry name,
+// matching GNU tar's --strip-components. Components are counted on the raw
+// name before any cleaning, so a leading "./" counts as one (VSCodium REH
+// tarballs are rooted at "./"). Entries with n or fewer components are
+// dropped. The remainder is cleaned relative to "/" so ".." cannot climb
+// out of the destination.
+func stripComponents(name string, n int) (string, bool) {
+	if n < 0 {
+		n = 0
+	}
+	comps := strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
+	if len(comps) <= n {
+		return "", false
+	}
+	rest := path.Clean("/" + strings.Join(comps[n:], "/"))
+	rest = strings.TrimPrefix(rest, "/")
+	return rest, rest != ""
+}
+
 // doExtract reads a gzip-compressed tarball from the connection body and
 // extracts it to Dest. Strips the first StripComponents path components
 // from each entry. Creates dirs, regular files, and symlinks; preserves
@@ -287,19 +306,14 @@ func doExtract(conn net.Conn, args []byte) {
 			return
 		}
 
-		// Strip the first N components. path.Clean normalizes "../" and
-		// leading "/", then we count components.
-		cleaned := path.Clean("/" + hdr.Name)
-		parts := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
-		if a.StripComponents > 0 && len(parts) > a.StripComponents {
-			parts = parts[a.StripComponents:]
-		}
-		// Rebuild and reject any path that escapes the dest (contains ".."
-		// after the strip).
-		rel := filepath.Join(parts...)
-		if rel == "." {
+		// Drop the first N path components, counted on the raw name so a
+		// leading "./" counts (VSCodium REH tarballs are rooted at "./").
+		rel, ok := stripComponents(hdr.Name, a.StripComponents)
+		if !ok {
 			continue
 		}
+		// Reject any path that escapes the dest (contains ".." after the
+		// strip).
 		if strings.HasPrefix(rel, "..") {
 			_ = writeResp(conn, stBadReq, nil)
 			return

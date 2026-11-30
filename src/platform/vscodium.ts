@@ -338,7 +338,7 @@ export class VscodiumAdapter implements PlatformAdapter {
     return true;
   }
 
-  getConflictingSshExtensionIds(): string[] {
+  getConflictingExtensionIds(prefix: string): string[] {
     const ownId = "aergic.zygos-vscodium";
     const ids: string[] = [];
     for (const ext of vscode.extensions.all) {
@@ -353,7 +353,7 @@ export class VscodiumAdapter implements PlatformAdapter {
       // under contributes. Check both for compatibility.
       const events = pj?.activationEvents ?? pj?.contributes?.activationEvents;
       if (!Array.isArray(events)) continue;
-      if (events.some((e) => e === "onResolveRemoteAuthority:ssh-remote")) {
+      if (events.some((e) => e === `onResolveRemoteAuthority:${prefix}`)) {
         ids.push(ext.id);
       }
     }

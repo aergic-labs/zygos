@@ -22,10 +22,14 @@ import * as vscode from "vscode";
 import type { Logger } from "../common/logger";
 import { loadSshConfig, hostConfigToDestination } from "../ssh/sshConfig";
 import {
-  encodeAuthority,
   decodeAuthority,
   formatSshDestination,
 } from "../ssh/destination";
+import {
+  authorityPrefix,
+  buildAuthority,
+  isZygosAuthority,
+} from "../ssh/authority";
 import { FolderDescriptor, type FolderHistoryManager } from "../remote/folderHistory";
 
 /** contextValue string - used in package.json when clauses. */
@@ -85,7 +89,7 @@ export class SshHostTreeProvider
         const resolved = cfg ? hostConfigToDestination(cfg) : { host: alias };
         // Key on the alias so ssh matches the Host block. Migrate any
         // history keyed on the old resolved authority (idempotent).
-        const remote = `ssh-remote+${encodeAuthority({ host: alias })}`;
+        const remote = buildAuthority({ host: alias });
         if (cfg) await this.migrateHistory(remote, resolved);
         knownRemotes.add(remote);
         const hasFolders = this.history.getFolders(remote).length > 0;
@@ -96,7 +100,7 @@ export class SshHostTreeProvider
       // Orphans: authorities in history that don't match any config host.
       const orphans = this.history
         .getRemotes()
-        .filter((r) => r.startsWith("ssh-remote+") && !knownRemotes.has(r));
+        .filter((r) => isZygosAuthority(r) && !knownRemotes.has(r));
       const orphanItems = orphans.map((r) => {
         const label = decodeLabel(r);
         return new RecentGroupItem(r, label);
@@ -113,7 +117,7 @@ export class SshHostTreeProvider
     newRemote: string,
     resolved: { host: string; user?: string; port?: number },
   ): Promise<void> {
-    const oldRemote = `ssh-remote+${encodeAuthority(resolved)}`;
+    const oldRemote = buildAuthority(resolved);
     if (oldRemote === newRemote) return;
     const oldFolders = this.history.getFolders(oldRemote);
     if (oldFolders.length === 0) return;
@@ -124,9 +128,11 @@ export class SshHostTreeProvider
   }
 }
 
-/** Decode an `ssh-remote+<hex>` authority to `user@host:port` for labels. */
+/** Decode a zygos authority (`<prefix>+<hex>`) to `user@host:port` for labels. */
 function decodeLabel(remote: string): string {
-  const hex = remote.substring("ssh-remote+".length);
+  const prefix = authorityPrefix(remote);
+  if (!prefix) return remote;
+  const hex = remote.substring(prefix.length + 1);
   try {
     return formatSshDestination(decodeAuthority(hex));
   } catch {
