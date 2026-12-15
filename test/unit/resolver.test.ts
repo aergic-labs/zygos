@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as net from "node:net";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
 
@@ -1172,9 +1173,10 @@ describe("registerResolver", () => {
   });
 
   it("registers the resolver under the given schemes", () => {
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "zygos-register-"));
     const fakeContext = {
       extensionPath: "/ext",
-      globalStorageUri: { fsPath: "/ext/storage" },
+      globalStorageUri: { fsPath: storage },
       subscriptions: [] as Array<{ dispose(): void }>,
     };
     const resolver = registerResolver(fakeContext as any, noopLogger as any, [
@@ -1191,12 +1193,14 @@ describe("registerResolver", () => {
     expect(fakeContext.subscriptions.length).toBe(1);
     // Disposing the subscription should call resolver.dispose.
     resolver.dispose();
+    fs.rmSync(storage, { recursive: true, force: true });
   });
 
   it("registers only the schemes it is given", () => {
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "zygos-register-"));
     const fakeContext = {
       extensionPath: "/ext",
-      globalStorageUri: { fsPath: "/ext/storage" },
+      globalStorageUri: { fsPath: storage },
       subscriptions: [] as Array<{ dispose(): void }>,
     };
     const resolver = registerResolver(fakeContext as any, noopLogger as any, [
@@ -1205,5 +1209,6 @@ describe("registerResolver", () => {
     expect(registeredResolvers["zygos-remote"]).toBeDefined();
     expect(registeredResolvers["ssh-remote"]).toBeUndefined();
     resolver.dispose();
+    fs.rmSync(storage, { recursive: true, force: true });
   });
 });

@@ -10,12 +10,20 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 // Partial mock: `askpassCache` also imports from this module (secureTempDir),
-// so keep the real exports and override only the socket dir.
+// so keep the real exports and override only the socket dir. The dir has to
+// exist: the server binds a socket inside it.
+let mockSocketDir: string | undefined;
 vi.mock("../../src/common/temp", async () => ({
   ...(await vi.importActual<typeof import("../../src/common/temp")>(
     "../../src/common/temp",
   )),
-  socketDir: () => "/tmp/zygos-test",
+  socketDir: () => {
+    if (!mockSocketDir) {
+      const base = process.platform === "win32" ? os.tmpdir() : "/tmp";
+      mockSocketDir = fs.mkdtempSync(path.join(base, "zygos-askpass-test-"));
+    }
+    return mockSocketDir;
+  },
 }));
 
 import { AskpassServer } from "../../src/ssh/askpassServer";
@@ -46,6 +54,13 @@ function restorePlatform(): void {
 }
 
 afterEach(restorePlatform);
+
+afterAll(() => {
+  if (mockSocketDir) {
+    fs.rmSync(mockSocketDir, { recursive: true, force: true });
+    mockSocketDir = undefined;
+  }
+});
 
 describe("AskpassServer", () => {
   it("responds with the password from showPrompt", async () => {
@@ -207,7 +222,7 @@ describe("AskpassServer.generateSocketPath", () => {
     });
     const p = (server as unknown as { generateSocketPath(): string }).generateSocketPath();
     // `path.join` uses the host's separators, so match either.
-    expect(p).toMatch(/zygos-test[\\/]aergic-askpass-[0-9a-f]{32}\.sock$/);
+    expect(p).toMatch(/zygos-askpass-test-[^\\/]+[\\/]aergic-askpass-[0-9a-f]{32}\.sock$/);
   });
 
   it("returns a Unix socket path under socketDir() on darwin", () => {
@@ -218,7 +233,7 @@ describe("AskpassServer.generateSocketPath", () => {
       showPrompt: vi.fn(),
     });
     const p = (server as unknown as { generateSocketPath(): string }).generateSocketPath();
-    expect(p).toMatch(/zygos-test[\\/]aergic-askpass-[0-9a-f]{32}\.sock$/);
+    expect(p).toMatch(/zygos-askpass-test-[^\\/]+[\\/]aergic-askpass-[0-9a-f]{32}\.sock$/);
   });
 });
 

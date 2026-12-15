@@ -348,16 +348,20 @@ describe.skipIf(!hasGo)("TransportClient (Go server)", () => {
     expect(status.reusePort).toBeUndefined();
   });
 
-  // exec -a and /proc are POSIX-only.
+  // /proc is POSIX-only.
   it.skipIf(process.platform === "win32")(
     "serverFinalize writes pid/port files and releases the lock",
     async () => {
       const installPath = path.join(tmpDir, "install2");
       fs.mkdirSync(installPath, { recursive: true });
-      // Spawn a process whose cmdline matches <installPath>/node.
+      // Spawn a process whose cmdline matches <installPath>/node: a script
+      // at that path shows up in /proc/<pid>/cmdline as `/bin/sh <path>`
+      // under any POSIX sh (no `exec -a` bashism, no argv[0] tricks).
+      const nodePath = path.join(installPath, "node");
+      fs.writeFileSync(nodePath, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
       const proc = await client.spawn("sh", [
         "-c",
-        `exec -a ${installPath}/node sleep 30`,
+        `exec "${nodePath}"`,
       ]);
       await new Promise((r) => setTimeout(r, 300));
       const lockDir = path.join(installPath, ".resolve-lock");

@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import * as os from "node:os";
 import * as path from "node:path";
 
 const fsMock = vi.hoisted(() => ({
@@ -20,19 +21,33 @@ import { Logger } from "../../src/common/logger";
 import { resetConfig, resetOutputChannels, setConfig } from "../__mocks__/vscode";
 
 const LOCAL = path.join(path.sep, "Users", "u", "AppData", "Local");
+const XDG_STATE = path.join(os.tmpdir(), "zygos-xdg-state-test");
 const savedLocalAppData = process.env.LOCALAPPDATA;
+const savedXdgStateHome = process.env.XDG_STATE_HOME;
+
+/** The state dir appDirs picks on this platform. */
+function expectedStateDir(): string {
+  if (process.platform === "win32") return path.join(LOCAL, "zygos");
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Application Support", "zygos");
+  }
+  return path.join(XDG_STATE, "zygos");
+}
 
 beforeEach(() => {
   fsMock.mkdirSync.mockReset();
   fsMock.appendFileSync.mockReset();
   resetConfig();
   resetOutputChannels();
-  process.env.LOCALAPPDATA = LOCAL;
+  if (process.platform === "win32") process.env.LOCALAPPDATA = LOCAL;
+  else process.env.XDG_STATE_HOME = XDG_STATE;
 });
 
 afterEach(() => {
   if (savedLocalAppData === undefined) delete process.env.LOCALAPPDATA;
   else process.env.LOCALAPPDATA = savedLocalAppData;
+  if (savedXdgStateHome === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = savedXdgStateHome;
 });
 
 describe("Logger file logging", () => {
@@ -51,7 +66,7 @@ describe("Logger file logging", () => {
     logger.info("first");
     expect(fsMock.mkdirSync).toHaveBeenCalledTimes(1);
     expect(fsMock.mkdirSync).toHaveBeenCalledWith(
-      path.join(LOCAL, "zygos"),
+      expectedStateDir(),
       { recursive: true },
     );
 

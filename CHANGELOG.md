@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2]
+
+### Fixed
+
+- On Linux, a bare `Host *` block in the system ssh config (stock on Ubuntu/Debian) made every name look like a configured host, so typing `user@host:port` in the connect prompt skipped literal parsing. Only a Host pattern other than `*` counts as a configured host now.
+- The test suite passes on Linux: no bash-only `exec -a` in the transport test, no Windows-only state dir assumption, no writable `/ext`, and the askpass socket test binds in a real temp dir under `sh`/dash.
+
 ## [0.10.1]
 
 ### Added

@@ -120,6 +120,23 @@ function pickString(value: unknown): string | undefined {
   return undefined;
 }
 
+/** Case-insensitive glob match for an ssh Host pattern (`*` and `?`). */
+function hostPatternMatches(pattern: string, alias: string): boolean {
+  const p = pattern.trim();
+  // A bare catch-all matches every name, so it identifies no host.
+  if (!p || p === "*" || p === "?" || p.startsWith("!")) return false;
+  const re = new RegExp(
+    "^" +
+      p
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*/g, ".*")
+        .replace(/\?/g, ".") +
+      "$",
+    "i",
+  );
+  return re.test(alias);
+}
+
 /**
  * Load and merge the user + system ssh configs.
  * Returns a parsed structure queryable for hosts and per-host config.
@@ -147,20 +164,35 @@ export async function loadSshConfig(): Promise<{
   merged.push(...userConfig, ...systemConfig);
 
   const hosts: string[] = [];
+  const hostPatterns: string[] = [];
   for (const line of merged) {
     if (line.type !== LineType.DIRECTIVE) continue;
     const directive = line as Directive;
     if (directive.param.toLowerCase() !== "host" || !directive.value) continue;
-    const value = Array.isArray(directive.value)
-      ? directive.value[0]
-      : directive.value;
-    const v = typeof value === "string" ? value : value?.val;
-    if (v && !/^[!*?]/.test(v) && !/[*?]/.test(v)) {
-      hosts.push(v);
+    const values: unknown[] = Array.isArray(directive.value)
+      ? directive.value
+      : [directive.value];
+    for (const value of values) {
+      const v =
+        typeof value === "string"
+          ? value
+          : (value as { val?: string } | undefined)?.val;
+      if (!v) continue;
+      for (const pattern of v.split(/[\s,]+/).filter(Boolean)) {
+        hostPatterns.push(pattern);
+        if (!/^[!*?]/.test(pattern) && !/[*?]/.test(pattern)) {
+          hosts.push(pattern);
+        }
+      }
     }
   }
 
   const getConfig = (alias: string): HostConfig | null => {
+    // Only a Host pattern other than the bare catch-all makes the name a
+    // configured host. Stock system configs have a `Host *` block, which
+    // would otherwise make every literal user@host:port look configured.
+    if (!hostPatterns.some((p) => hostPatternMatches(p, alias))) return null;
+
     // ssh-config's compute() merges all matching Host/Match directives for a
     // given host name, in OpenSSH's first-match-wins order.
     const computed = merged.compute(alias);
