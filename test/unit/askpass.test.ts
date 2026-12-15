@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from "vitest";
+import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -18,6 +19,7 @@ vi.mock("../../src/common/temp", async () => ({
 }));
 
 import { AskpassServer } from "../../src/ssh/askpassServer";
+import { initCache, disposeCache } from "../../src/ssh/askpassCache";
 
 const mockLogger = {
   info: () => {},
@@ -227,6 +229,79 @@ function sendRequest(
 ): Promise<{ password?: string; cancelled?: boolean; error?: string }> {
   return sendRaw(handle, JSON.stringify({ request: prompt, token }) + "\n");
 }
+
+describe("AskpassServer host password cache scoping", () => {
+  let cacheDir: string;
+
+  beforeAll(async () => {
+    cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "zygos-askpass-scope-"));
+    const store = new Map<string, string>();
+    const secrets = {
+      get: (k: string) => Promise.resolve(store.get(k)),
+      store: (k: string, v: string) => {
+        store.set(k, v);
+        return Promise.resolve();
+      },
+      delete: (k: string) => {
+        store.delete(k);
+        return Promise.resolve();
+      },
+    };
+    await initCache(
+      secrets as any,
+      path.join(cacheDir, "askpass.db"),
+      mockLogger as any,
+      "test.askpass.scope",
+    );
+  });
+
+  afterAll(async () => {
+    await disposeCache();
+    try {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  });
+
+  it("does not reuse a host password cached for another destination", async () => {
+    const showA = vi.fn().mockResolvedValue("pw-a");
+    const serverA = new AskpassServer(mockLogger as any, {
+      scope: "alice@host-a:22",
+      showPrompt: showA,
+    });
+    const handleA = await serverA.start();
+    expect(await sendRequest(handleA, "Password:", serverA.token)).toEqual({
+      password: "pw-a",
+    });
+    await serverA.stop();
+
+    const showB = vi.fn().mockResolvedValue("pw-b");
+    const serverB = new AskpassServer(mockLogger as any, {
+      scope: "alice@host-b:22",
+      showPrompt: showB,
+    });
+    const handleB = await serverB.start();
+    expect(await sendRequest(handleB, "Password:", serverB.token)).toEqual({
+      password: "pw-b",
+    });
+    expect(showB).toHaveBeenCalledTimes(1);
+    await serverB.stop();
+
+    // Same destination and prompt is a cache hit: no second prompt.
+    const showA2 = vi.fn().mockResolvedValue("ignored");
+    const serverA2 = new AskpassServer(mockLogger as any, {
+      scope: "alice@host-a:22",
+      showPrompt: showA2,
+    });
+    const handleA2 = await serverA2.start();
+    expect(await sendRequest(handleA2, "Password:", serverA2.token)).toEqual({
+      password: "pw-a",
+    });
+    expect(showA2).not.toHaveBeenCalled();
+    await serverA2.stop();
+  });
+});
 
 function sendRaw(
   handle: string,

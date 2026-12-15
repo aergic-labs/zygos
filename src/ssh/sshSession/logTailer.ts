@@ -6,9 +6,10 @@
 /**
  * LogTailer: tails a log file into a callback (e.g., an output channel).
  *
- * On start, emits the last N lines (seek-back) so a reload shows recent
- * history (where transition bugs live), then watches for new lines and
- * emits them live. The file is the source of truth; this is a view.
+ * Watches for new lines and emits them live. The file is the source of
+ * truth; this is a view. With `replay` set, the last N lines are also
+ * emitted on start; off by default so a new session does not re-print the
+ * previous session's log.
  */
 
 import * as fs from "node:fs";
@@ -30,6 +31,7 @@ export class LogTailer {
   constructor(
     private readonly filePath: string,
     private readonly emit: (line: string) => void,
+    private readonly opts: { replay?: boolean } = {},
   ) {}
 
   async start(): Promise<void> {
@@ -48,7 +50,7 @@ export class LogTailer {
     // Seek-back: emit the last N lines for context on reconnect.
     const stat = fs.fstatSync(this.fd);
     const readSize = Math.min(stat.size, SEEK_BACK_BYTES);
-    if (readSize > 0) {
+    if (this.opts.replay && readSize > 0) {
       const buf = Buffer.alloc(readSize);
       fs.readSync(this.fd, buf, 0, readSize, stat.size - readSize);
       const text = buf.toString("utf-8");

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.10.1]
+
+### Added
+
+- `zygos.forwardAuthToken` (default on): turn it off to stop copying the IDE sign-in token to remote hosts on connect. Kiro only for now.
+- `Zygos: Clear Cached SSH Passwords and Passphrases` command.
+
+### Changed
+
+- `zygos.sshPath`, `configFile`, `defaultExtensions`, `httpProxy`, and `httpsProxy` are application-scoped now. Workspace values are ignored, so move them to user settings if you had them per project.
+- Restrict the askpass, logging, and session-policy settings until the workspace is trusted (zygos now declares limited untrusted-workspace support).
+- Host passwords are cached per destination, and a key passphrase prompt only counts when the whole prompt is one (`Enter passphrase for key '...':`). Server-sent prompt text no longer hits a cached password or gets the local-key treatment.
+- SOCKS forward binds `127.0.0.1` with `ExitOnForwardFailure=yes`, and a port taken between picking it and ssh binding it is retried once on a new port.
+- The session log no longer replays the previous session's lines into a new one.
+
+### Fixed
+
+- A host or user starting with `-` is rejected on parse, decode, and before spawn, and `--` ends option parsing before the destination. ssh was reading it as an option.
+- Downloads refuse plain http everywhere except loopback, on the start URL, redirect hops, and checksum fetches. The no-checksum log line no longer claims HTTPS-only protection.
+- Tar extraction goes through os.Root, so a symlink entry cannot redirect later writes outside the install dir.
+- Each session server gets its own private socket dir, removed when it exits; reconnect ignores a persistence record pointing outside one.
+- The transport reads the token and request header under a 10s deadline and resets the idle timer only after auth. Kill signals the process group.
+- `/exec` and `/put-file` reject ids that are not `[A-Za-z0-9_-]{1,64}` and modes that are not octal digits.
+- Terminal askpass runs the helper as Node (`ELECTRON_RUN_AS_NODE=1`), so password prompts work in integrated terminals; `DISPLAY` is only set when unset so X11 forwarding keeps the real display.
+- The ready wait honors the handshake timeout instead of stopping at 60s while a password prompt is open.
+- First-run activation no longer aborts when `vscode.env.remoteAuthority` is unavailable before the argv.json patch.
+- Packaging runs the repo's vsce (npx pulled a deprecated one), busybox is pinned to 1.37.0-r32, and `npm audit` is clean.
+
 ## [0.10.0]
 
 ### Added

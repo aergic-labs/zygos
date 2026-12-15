@@ -25,6 +25,7 @@ import * as fs from "node:fs";
 import * as path from "node:path/posix";
 import { spawn, type ChildProcess } from "node:child_process";
 import { shellQuote, timingSafeTokenCompare } from "../remote/shellQuote";
+import { removeSocketDir } from "../common/temp";
 import type {
   SshSessionServerConfig,
   ExecRequest,
@@ -55,6 +56,19 @@ export interface ServerState {
   onShutdown: () => void;
 }
 
+/** Request id: lands in the remote shell's exit marker, so keep it a safe
+ *  token. */
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/** chmod mode: three or four octal digits. */
+const MODE_PATTERN = /^[0-7]{3,4}$/;
+
+/** Port from a `-D` argument: `<port>`, `addr:<port>`, or `[addr]:<port>`. */
+export function parseSocksPort(arg: string): number {
+  const colon = arg.lastIndexOf(":");
+  const portStr = colon === -1 ? arg : arg.slice(colon + 1);
+  return /^\d+$/.test(portStr) ? parseInt(portStr, 10) : 0;
+}
+
 /** Factory for tests: build a ServerState with a mock ssh child. */
 export function createServerState(
   config: SshSessionServerConfig,
@@ -65,7 +79,7 @@ export function createServerState(
   let socksPort = 0;
   for (let i = 0; i < config.sshArgs.length; i++) {
     if (config.sshArgs[i] === "-D" && i + 1 < config.sshArgs.length) {
-      socksPort = parseInt(config.sshArgs[i + 1], 10) || 0;
+      socksPort = parseSocksPort(config.sshArgs[i + 1]);
       break;
     }
   }
@@ -155,6 +169,7 @@ async function main(): Promise<void> {
   } catch (err) {
     const elapsed = Date.now() - handshakeStart;
     log(`[ssh-session] ssh handshake failed ms=${elapsed}: ${err instanceof Error ? err.message : String(err)}`);
+    cleanup(state);
     process.exit(1);
   }
   state.sshAlive = true;
@@ -170,6 +185,7 @@ async function main(): Promise<void> {
   const server = http.createServer((req, res) => handleRequest(state, req, res));
   server.on("error", (err) => {
     log(`[ssh-session] http server error: ${err.message}`);
+    cleanup(state);
     process.exit(1);
   });
 
@@ -292,6 +308,9 @@ export function cleanup(state?: ServerState): void {
   }
   if (state?.config.ipcHandlePath && process.platform !== "win32") {
     try { fs.unlinkSync(state.config.ipcHandlePath); } catch { /* may not exist */ }
+    // The socket lives in a private dir this server's client created for
+    // it; removing it on exit keeps no orphaned 0700 dirs in /tmp.
+    removeSocketDir(path.dirname(state.config.ipcHandlePath));
   }
   if (state?.config.dataFilePath) {
     try { fs.unlinkSync(state.config.dataFilePath); } catch { /* may not exist */ }
@@ -413,6 +432,11 @@ export async function handleExec(
     res.end(JSON.stringify({ error: "missing id or command" }));
     return;
   }
+  if (typeof body.id !== "string" || !ID_PATTERN.test(body.id)) {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid id" }));
+    return;
+  }
 
   if (!body.quiet) {
     const cmd = body.command.length > 120
@@ -446,6 +470,17 @@ export async function handlePutFile(
     res.end(JSON.stringify({ error: "missing fields" }));
     return;
   }
+  if (typeof body.id !== "string" || !ID_PATTERN.test(body.id)) {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid id" }));
+    return;
+  }
+  const mode = body.mode ?? "0644";
+  if (typeof mode !== "string" || !MODE_PATTERN.test(mode)) {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "invalid mode" }));
+    return;
+  }
 
   const bytes = Math.floor((body.content.length * 3) / 4);
   log(`[ssh-session] put-file id=${body.id} path=${body.path} bytes=${bytes}`);
@@ -457,7 +492,6 @@ export async function handlePutFile(
   // mkdir -p the parent so the `>` redirect can create the file even on
   // a fresh install path whose dir doesn't exist yet (matches what the
   // Go transport's doPut already does).
-  const mode = body.mode ?? "0644";
   const exitMarker = `${EXIT_PREFIX}${body.id}${EXIT_SUFFIX}`;
   const parentDir = path.dirname(body.path);
   const cmd =

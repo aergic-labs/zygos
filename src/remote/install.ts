@@ -169,7 +169,7 @@ export async function ensureServerInstalled(
       }
       if (policy === "warn") {
         logger.info(
-          `[install] warning: no checksum available (${result.reason}), proceeding with HTTPS-only protection`,
+          `[install] warning: no checksum available (${result.reason}), proceeding without checksum verification`,
         );
       }
     }

@@ -2,7 +2,7 @@
   "name": "zygos",
   "displayName": "Zygos Remote SSH",
   "description": "Connect to any remote machine via SSH. Open folders on remote hosts, run a full IDE-backed server, and chain into devcontainers - all over a stock ssh binary.",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "publisher": "aergic",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -26,6 +26,21 @@
     "onResolveRemoteAuthority:ssh-remote",
     "onResolveRemoteAuthority:zygos-remote"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Connecting, credential caching, and remote setup act on settings and config from the workspace. Settings that pick executables, routes, or credential policy are restricted until you trust the workspace.",
+      "restrictedConfigurations": [
+        "zygos.askpass",
+        "zygos.askpassCacheTtl",
+        "zygos.askpassKeyRotationDays",
+        "zygos.fileLog",
+        "zygos.sessionKeyRotationDays",
+        "zygos.usePersistentSession",
+        "zygos.usePersistentConnection"
+      ]
+    }
+  },
   "contributes": {
     "commands": [
       {
@@ -104,6 +119,11 @@
         "command": "zygos.resetAllSshState",
         "title": "Reset All SSH State",
         "category": "Zygos Remote SSH"
+      },
+      {
+        "command": "zygos.clearAskpassCache",
+        "title": "Clear Cached SSH Passwords and Passphrases",
+        "category": "Zygos Remote SSH"
       }
     ],
     "views": {
@@ -111,7 +131,10 @@
         {
           "id": "zygos.hosts",
           "name": "SSH Targets",
-          "remoteName": ["ssh-remote", "zygos-remote"],
+          "remoteName": [
+            "ssh-remote",
+            "zygos-remote"
+          ],
           "group": "targets@1"
         }
       ]
@@ -148,6 +171,10 @@
         },
         {
           "command": "zygos.resetAllSshState",
+          "when": "!zygos.conflict"
+        },
+        {
+          "command": "zygos.clearAskpassCache",
           "when": "!zygos.conflict"
         },
         {
@@ -243,13 +270,15 @@
           "type": "string",
           "default": "",
           "description": "Absolute path to a custom SSH executable.",
-          "order": 10
+          "order": 10,
+          "scope": "application"
         },
         "zygos.configFile": {
           "type": "string",
           "default": "",
           "description": "Absolute path to a custom SSH config file.",
-          "order": 11
+          "order": 11,
+          "scope": "application"
         },
         "zygos.logLevel": {
           "type": "string",
@@ -300,19 +329,29 @@
           },
           "default": [],
           "description": "Extension IDs to install on the remote SSH host when the server starts. Each ID is passed via --install-extension.",
-          "order": 17
+          "order": 17,
+          "scope": "application"
         },
         "zygos.httpProxy": {
           "type": "string",
           "default": "",
           "description": "HTTP proxy URL to forward to the remote server (e.g. http://proxy.corp.com:3128). Empty = no proxy forwarding.",
-          "order": 18
+          "order": 18,
+          "scope": "application"
         },
         "zygos.httpsProxy": {
           "type": "string",
           "default": "",
           "description": "HTTPS proxy URL to forward to the remote server. Empty = no proxy forwarding.",
-          "order": 19
+          "order": 19,
+          "scope": "application"
+        },
+        "zygos.forwardAuthToken": {
+          "type": "boolean",
+          "default": true,
+          "description": "Copy the local IDE sign-in token to the remote host on connect so the remote server can authenticate on its own. Currently applies to Kiro only. Disable to keep the token off remote hosts.",
+          "order": 24,
+          "scope": "application"
         },
         "zygos.handshakeTimeout": {
           "type": "number",

@@ -114,19 +114,15 @@ interface EncryptedEntry {
  *   Enter passphrase for key 'C:\Users\user/.ssh/id_ed25519':
  *   Enter passphrase for key '/home/user/.ssh/id_rsa':
  *
- * Returns the path or undefined if the prompt isn't a key passphrase prompt.
+ * Whole-prompt match only: the text is written by the server, so a prefixed,
+ * embedded, or extended copy must not get the local-key treatment (validate
+ * against the local key, cache, and return the passphrase).
  */
+const KEY_PROMPT = /^Enter passphrase for key '(.+)':$/;
+
 export function parseKeyPath(prompt: string): string | undefined {
-  const idx = prompt.indexOf("for key");
-  if (idx === -1) return undefined;
-
-  const afterKey = prompt.slice(idx + "for key".length);
-  const start = afterKey.indexOf("'");
-  if (start === -1) return undefined;
-  const end = afterKey.indexOf("'", start + 1);
-  if (end === -1) return undefined;
-
-  return afterKey.slice(start + 1, end);
+  const match = KEY_PROMPT.exec(prompt.trim());
+  return match ? match[1] : undefined;
 }
 
 /**

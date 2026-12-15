@@ -30,6 +30,15 @@ export interface AskpassServerDeps {
   /** Show the password prompt to the user. Returns the password or undefined.
    * errorMessage is shown when retrying after a wrong passphrase. */
   showPrompt(prompt: string, errorMessage?: string): Thenable<string | undefined>;
+  /** Connection the server belongs to (e.g. user@host:port). Host password
+   *  cache entries are keyed by this plus the prompt, so the same prompt
+   *  text on another host is not a cache hit. */
+  scope?: string;
+}
+
+/** Prompt text is written by the server; key host passwords by destination. */
+function scopedPrompt(scope: string | undefined, prompt: string): string {
+  return scope ? `${scope}\n${prompt}` : prompt;
 }
 
 export class AskpassServer {
@@ -181,8 +190,13 @@ export class AskpassServer {
         return;
       }
       const prompt = parsed.request;
+      // Key passphrases are validated against the local key, so the prompt
+      // identifies them on its own. Host passwords are scoped to the
+      // connection they were typed for.
+      const keyPath = parseKeyPath(prompt);
+      const cacheKey = keyPath ? prompt : scopedPrompt(this.deps.scope, prompt);
 
-      const cached = await getCached(prompt);
+      const cached = await getCached(cacheKey);
       if (cached !== undefined) {
         this.logger.info(`[askpass] CACHE HIT for: ${prompt}`);
         this.respond(socket, { password: cached });
@@ -194,7 +208,6 @@ export class AskpassServer {
       // does not retry askpass, so a wrong passphrase returned to ssh is a
       // dead end. Loop here: prompt, validate, re-prompt on failure. Up to
       // 3 attempts. Only cache and return after validation passes.
-      const keyPath = parseKeyPath(prompt);
       const maxAttempts = keyPath ? 3 : 1;
       let lastError: string | undefined;
 
@@ -211,8 +224,8 @@ export class AskpassServer {
         if (!keyPath) {
           // Non-key prompt (host password). Can't pre-validate. Cache
           // best-effort and return to ssh.
-          this.hostPrompts.add(prompt);
-          const result = await setCached(prompt, password);
+          this.hostPrompts.add(cacheKey);
+          const result = await setCached(cacheKey, password);
           if (!result.stored) {
             this.logger.info(`[askpass] cache store failed: ${result.error}`);
           } else {
@@ -224,7 +237,7 @@ export class AskpassServer {
 
         const result = validatePassphrase(keyPath, password);
         if (result.valid) {
-          await setCached(prompt, password, true);
+          await setCached(cacheKey, password, true);
           this.logger.info(`[askpass] CACHED passphrase for: ${prompt}`);
           this.respond(socket, { password });
           return;

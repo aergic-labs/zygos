@@ -18,6 +18,8 @@ import type { ISshConnection, ExecResult, SshConnectOptions } from "../connectio
 import { SshSessionClient } from "./client";
 import { SshSessionProcess } from "./process";
 import type { TransportClient } from "../../transport/client";
+import { validateSshDestination } from "../destination";
+import { socksForwardArgs } from "../argv";
 
 export class SshSession implements ISshConnection {
   private client: SshSessionClient | undefined;
@@ -52,6 +54,7 @@ export class SshSession implements ISshConnection {
       logger: Logger;
     },
   ): SshSession {
+    validateSshDestination(dest);
     let hostStr = dest.host;
     if (dest.user) hostStr = `${dest.user}@${hostStr}`;
     const extraArgs = [...(opts.extraArgs ?? [])];
@@ -125,9 +128,9 @@ export class SshSession implements ISshConnection {
     }
     sshArgs.push(...(opts.extraArgs ?? []));
 
-    // Fold the SOCKS forward into the ssh child: ssh -D <port> ... sh.
+    // Fold the SOCKS forward into the ssh child: ssh -D 127.0.0.1:<port> ... sh.
     if (opts.socksPort) {
-      sshArgs.push("-D", String(opts.socksPort));
+      sshArgs.push(...socksForwardArgs(opts.socksPort));
     }
 
     let sshEnv: Record<string, string> | undefined;
@@ -135,12 +138,15 @@ export class SshSession implements ISshConnection {
       sshEnv = {
         SSH_ASKPASS: opts.askpassScript,
         SSH_ASKPASS_REQUIRE: "force",
-        DISPLAY: "zygos",
+        // AERGIC_SSH_ASKPASS_NODE is the IDE's Electron binary; the
+        // askpass helper is a Node script.
+        ELECTRON_RUN_AS_NODE: "1",
         AERGIC_SSH_ASKPASS_HANDLE: opts.askpass.handle,
         AERGIC_SSH_ASKPASS_TOKEN: opts.askpass.token,
         AERGIC_SSH_ASKPASS_NODE: opts.nodePath,
         AERGIC_SSH_ASKPASS_MAIN: opts.askpassMain,
       };
+      if (!process.env.DISPLAY) sshEnv.DISPLAY = "zygos";
     }
 
     return { sshArgs, sshEnv };

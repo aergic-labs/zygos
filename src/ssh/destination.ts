@@ -22,6 +22,39 @@ export interface SshDestination {
   readonly port?: number;
 }
 
+/** Control characters, whitespace, or DEL. */
+function hasUnsafeChars(s: string): boolean {
+  for (const ch of s) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f || /\s/.test(ch)) return true;
+  }
+  return false;
+}
+
+/**
+ * Reject destinations ssh would read as options, or that break argv framing.
+ * Applied on every parse/decode and again before spawning ssh.
+ */
+export function validateSshDestination(d: SshDestination): SshDestination {
+  if (!d.host) {
+    throw new Error("Invalid SSH destination: empty host");
+  }
+  if (d.host.startsWith("-") || hasUnsafeChars(d.host)) {
+    throw new Error(`Invalid SSH host: "${d.host}"`);
+  }
+  if (d.user !== undefined) {
+    if (!d.user || d.user.startsWith("-") || hasUnsafeChars(d.user)) {
+      throw new Error(`Invalid SSH user: "${d.user}"`);
+    }
+  }
+  if (d.port !== undefined) {
+    if (!Number.isInteger(d.port) || d.port < 1 || d.port > 65535) {
+      throw new Error(`Invalid SSH port: ${String(d.port)}`);
+    }
+  }
+  return d;
+}
+
 /**
  * Parse a `user@host:port` string. Any of the three parts may be absent.
  * Port is the part after the *last* colon (so IPv6 literals without brackets
@@ -55,7 +88,7 @@ export function parseSshDestination(dest: string): SshDestination {
     throw new Error(`Invalid SSH destination: "${dest}"`);
   }
 
-  return { host, user, port };
+  return validateSshDestination({ host, user, port });
 }
 
 /** Render a destination back to `user@host:port` form. */
@@ -91,8 +124,20 @@ export function decodeAuthority(hex: string): SshDestination {
     user?: string;
     port?: number;
   };
-  if (!data.hostName) throw new Error("Authority payload missing hostName");
-  return { host: data.hostName, user: data.user, port: data.port };
+  if (typeof data?.hostName !== "string" || !data.hostName) {
+    throw new Error("Authority payload missing hostName");
+  }
+  if (data.user !== undefined && typeof data.user !== "string") {
+    throw new Error("Authority payload user must be a string");
+  }
+  if (data.port !== undefined && typeof data.port !== "number") {
+    throw new Error("Authority payload port must be a number");
+  }
+  return validateSshDestination({
+    host: data.hostName,
+    user: data.user,
+    port: data.port,
+  });
 }
 
 /**

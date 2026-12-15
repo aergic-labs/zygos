@@ -452,9 +452,19 @@ export class SshRemoteResolver {
     // Copy the IDE auth files (e.g. Kiro SSO token + refresh-registration
     // sibling) so the remote can authenticate and refresh on its own.
     // On the session path with a tunnel, this routes through POST /exec
-    // (binary) instead of the base64 heredoc hack.
-    report("Copying auth files...");
-    await copyAuthFiles(conn, installResult.home, platform, this.logger);
+    // (binary) instead of the base64 heredoc hack. Sent to every host the
+    // user connects to unless zygos.forwardAuthToken is off.
+    const forwardAuth = vscode.workspace
+      .getConfiguration("zygos")
+      .get<boolean>("forwardAuthToken", true);
+    if (forwardAuth) {
+      report("Copying auth files...");
+      await copyAuthFiles(conn, installResult.home, platform, this.logger);
+    } else {
+      this.logger.info(
+        "[auth-token] forwarding disabled (zygos.forwardAuthToken is off)",
+      );
+    }
 
     // Generate a connection token (the server validates this on every
     // connection). Written to a chmod 600 file on the remote and passed via
@@ -997,14 +1007,16 @@ export class SshRemoteResolver {
   /**
    * Set up askpass for a connection if enabled. Returns the askpass
    * server (started) or undefined. The caller is responsible for stopping
-   * it on connection teardown.
+   * it on connection teardown. `scope` keys host password cache entries to
+   * the destination this server was started for.
    */
-  private async maybeStartAskpass(): Promise<AskpassServer | undefined> {
+  private async maybeStartAskpass(scope?: string): Promise<AskpassServer | undefined> {
     const config = vscode.workspace.getConfiguration("zygos");
     const enabled = config.get<boolean>("askpass", true);
     if (!enabled) return undefined;
 
     const server = new AskpassServer(this.logger, {
+      scope,
       showPrompt: (prompt, errorMessage) =>
         vscode.window.showInputBox({
           password: true,
@@ -1235,17 +1247,21 @@ export class SshRemoteResolver {
     report: (msg: string) => void,
     opts: TransportAcquireOptions,
   ): Promise<SharedTransport> {
-    const askpass = await this.maybeStartAskpass();
+    const askpass = await this.maybeStartAskpass(
+      `${dest.user ? `${dest.user}@` : ""}${dest.host}:${dest.port ?? 22}`,
+    );
     try {
       report("Connecting via SSH...");
-      const sessionSocksPort = await findFreePort();
-      const conn = this.connectionFactory!(dest, {
-        logger: this.logger,
-        ...this.connectionExtras(),
-        ...this.askpassOptions(askpass),
-        socksPort: sessionSocksPort,
-      });
-      await conn.connect();
+      const { conn } = await connectWithSocksRetry(async (socksPort) => {
+        const c = this.connectionFactory!(dest, {
+          logger: this.logger,
+          ...this.connectionExtras(),
+          ...this.askpassOptions(askpass),
+          socksPort,
+        });
+        await c.connect();
+        return c;
+      }, this.logger);
 
       const sharedRef: SharedTransport = {
         authority,
@@ -1588,6 +1604,41 @@ export function generateToken(): string {
   // Cryptographically secure: this token is the sole credential guarding the
   // remote server. 16 bytes -> 32 hex chars. Never use Math.random() here.
   return crypto.randomBytes(16).toString("hex");
+}
+
+/**
+ * Connect once, retrying on a fresh SOCKS port when ssh could not bind the
+ * forwarded port: the port was taken between findFreePort and ssh's bind,
+ * and ExitOnForwardFailure made ssh exit. A failed attempt whose port is
+ * still free was not a bind failure (bad auth, unreachable host) and is not
+ * retried.
+ */
+export async function connectWithSocksRetry(
+  connect: (socksPort: number) => Promise<ISshConnection>,
+  logger: Logger,
+): Promise<{ conn: ISshConnection; socksPort: number }> {
+  let socksPort = await findFreePort();
+  try {
+    return { conn: await connect(socksPort), socksPort };
+  } catch (err) {
+    if (await isPortFree(socksPort)) throw err;
+    logger.info(
+      `[ssh] local SOCKS port ${socksPort} was taken by another process; retrying on a new port`,
+    );
+    socksPort = await findFreePort();
+    return { conn: await connect(socksPort), socksPort };
+  }
+}
+
+export function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once("error", () => resolve(false));
+    srv.listen(port, "127.0.0.1", () => {
+      srv.close(() => resolve(true));
+    });
+  });
 }
 
 export function findFreePort(): Promise<number> {

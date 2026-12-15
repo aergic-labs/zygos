@@ -21,8 +21,9 @@ import * as fs from "node:fs";
 import * as crypto from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Logger } from "../../common/logger";
-import { socketDir } from "../../common/temp";
+import { createPrivateSocketDir, isPrivateSocketDir } from "../../common/temp";
 import { deriveSshSessionToken } from "../sshSessionSecret";
+import { sessionSshArgs } from "../argv";
 import { LogTailer } from "./logTailer";
 import type {
   SshSessionServerConfig,
@@ -101,7 +102,7 @@ export class SshSessionClient {
     const config: SshSessionServerConfig = {
       ipcHandlePath: this.ipcHandlePath,
       sshCommand: this.opts.sshCommand,
-      sshArgs: [...this.opts.sshArgs, this.opts.destination, "sh"],
+      sshArgs: sessionSshArgs(this.opts.sshArgs, this.opts.destination),
       sshEnv: this.opts.sshEnv,
       dataFilePath: this.dataFilePath,
       logFilePath: this.logFilePath,
@@ -173,6 +174,13 @@ export class SshSessionClient {
       return null;
     }
     if (!record?.ipcHandlePath || typeof record.socksPort !== "number") {
+      return null;
+    }
+    // Only trust a socket inside a private dir owned by this user: a
+    // persisted path elsewhere could be another user's listener, and the
+    // bearer token is derived from the destination.
+    if (!isPrivateSocketDir(path.dirname(record.ipcHandlePath))) {
+      try { fs.unlinkSync(this.dataFilePath); } catch { /* best effort */ }
       return null;
     }
     this.ipcHandlePath = record.ipcHandlePath;
@@ -270,13 +278,19 @@ export class SshSessionClient {
     if (process.platform === "win32") {
       return `\\\\.\\pipe\\aergic-ssh-session-${id}`;
     }
-    // `socketDir()` keeps the base short enough for the `sun_path` limit on
-    // macOS, where TMPDIR is a long per-user path (issue #13).
-    return path.join(socketDir(), `aergic-ssh-session-${id}.sock`);
+    // Own private dir per server, so removing the extension host's socket
+    // dir on deactivate does not pull the socket out from under a detached
+    // server. Short base for the `sun_path` limit on macOS (issue #13).
+    return path.join(createPrivateSocketDir(), `aergic-ssh-session-${id}.sock`);
   }
 
   private async waitForReady(): Promise<void> {
-    const deadline = Date.now() + 60_000;
+    // The server does the ssh handshake before it starts listening, so this
+    // wait covers the handshake. Honor the floored handshake budget when one
+    // was given (an open password prompt can take minutes) instead of
+    // capping at 60s.
+    const budget = Math.max(60_000, this.opts.handshakeTimeoutMs ?? 0);
+    const deadline = Date.now() + budget;
     while (Date.now() < deadline) {
       try {
         await this.status();
@@ -285,7 +299,9 @@ export class SshSessionClient {
         await sleep(500);
       }
     }
-    throw new Error("ssh session server failed to become ready within 60s");
+    throw new Error(
+      `ssh session server failed to become ready within ${Math.round(budget / 1000)}s`,
+    );
   }
 
   private startKeepalive(): void {

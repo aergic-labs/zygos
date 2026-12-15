@@ -97,6 +97,28 @@ describe("parseKeyPath", () => {
   it("returns undefined for empty string", () => {
     expect(parseKeyPath("")).toBeUndefined();
   });
+
+  it("ignores trailing whitespace around a key prompt", () => {
+    expect(parseKeyPath(" Enter passphrase for key '/k': \n")).toBe("/k");
+  });
+
+  it("rejects a prefixed key prompt", () => {
+    expect(
+      parseKeyPath("(user@host) Enter passphrase for key '/home/u/.ssh/id_rsa':"),
+    ).toBeUndefined();
+  });
+
+  it("rejects an embedded key prompt", () => {
+    expect(
+      parseKeyPath("Enter password: Enter passphrase for key '/k':"),
+    ).toBeUndefined();
+  });
+
+  it("rejects trailing text after the key prompt", () => {
+    expect(
+      parseKeyPath("Enter passphrase for key '/k': then more"),
+    ).toBeUndefined();
+  });
 });
 
 // --- validatePassphrase ---

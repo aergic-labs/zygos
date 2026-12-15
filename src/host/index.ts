@@ -21,7 +21,9 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import type { Logger } from "../common/logger";
 import { getConfigPath, sshSettings } from "../ssh/sshConfig";
+import { safeRemoteAuthority } from "../common/env";
 import { parseSshDestination } from "../ssh/destination";
+import { sshTerminalArgs } from "../ssh/argv";
 import { buildAuthority, isZygosScheme } from "../ssh/authority";
 import { detectPlatform, getProductInfo } from "../platform";
 import { buildServerDownloadUrl, downloadUrlLogMessage } from "../remote/url";
@@ -57,8 +59,7 @@ export function registerHostCommands(
   const viewContributedHere =
     remoteName === undefined || isZygosScheme(remoteName);
   const viewLog = (msg: string): void => {
-    const authority = (vscode.env as { remoteAuthority?: string })
-      .remoteAuthority;
+    const authority = safeRemoteAuthority();
     logger.info(
       `[view] ${msg} remoteName=${remoteName ?? "local"} authority=${authority ?? "none"} folders=${vscode.workspace.workspaceFolders?.length ?? 0} at=${new Date().toISOString()}`,
     );
@@ -286,12 +287,7 @@ async function buildSshTerminalOptions(
   onClose?: () => Promise<void>;
 }> {
   const { sshPath, configFile, tcpTimeoutSeconds } = sshSettings();
-  const sshArgs: string[] = [];
-  if (tcpTimeoutSeconds && tcpTimeoutSeconds > 0) {
-    sshArgs.push("-o", `ConnectTimeout=${tcpTimeoutSeconds}`);
-  }
-  if (configFile) sshArgs.push("-F", configFile);
-  sshArgs.push(alias);
+  const sshArgs = sshTerminalArgs(alias, { configFile, tcpTimeoutSeconds });
 
   const askpassEnabled = vscode.workspace
     .getConfiguration("zygos")
@@ -305,6 +301,7 @@ async function buildSshTerminalOptions(
   let server: AskpassServer | undefined;
   try {
     server = new AskpassServer(logger, {
+      scope: alias,
       showPrompt: (prompt, errorMessage) =>
         vscode.window.showInputBox({
           password: true,
@@ -330,12 +327,17 @@ async function buildSshTerminalOptions(
   const env: Record<string, string> = {
     SSH_ASKPASS: script,
     SSH_ASKPASS_REQUIRE: "force",
-    DISPLAY: "zygos",
+    // AERGIC_SSH_ASKPASS_NODE is the IDE's Electron binary; the askpass
+    // helper is a Node script, so run the binary as Node.
+    ELECTRON_RUN_AS_NODE: "1",
     AERGIC_SSH_ASKPASS_HANDLE: server.handle,
     AERGIC_SSH_ASKPASS_TOKEN: server.token,
     AERGIC_SSH_ASKPASS_NODE: nodePath,
     AERGIC_SSH_ASKPASS_MAIN: main,
   };
+  // ssh checks DISPLAY before calling askpass. Fill it only when unset so
+  // X11 forwarding keeps the real display.
+  if (!process.env.DISPLAY) env.DISPLAY = "zygos";
   return {
     sshPath: sshPath ?? "ssh",
     sshArgs,

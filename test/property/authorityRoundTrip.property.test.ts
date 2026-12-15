@@ -6,11 +6,12 @@
 /**
  * Property tests for SSH authority encode/decode.
  *
- * Invariant: a destination survives a full `ssh-remote+<hex>` round-trip
- * unchanged, for any host / optional user / optional port - including values
- * with `@`, `:`, spaces, quotes, and non-ASCII, since the payload is
- * JSON-then-hex encoded specifically to survive VS Code's authority
- * lowercasing.
+ * Invariant: a valid destination survives a full `ssh-remote+<hex>`
+ * round-trip unchanged, for any host / optional user / optional port -
+ * including values with `@`, `:`, quotes, and non-ASCII, since the payload
+ * is JSON-then-hex encoded specifically to survive VS Code's authority
+ * lowercasing. Option-shaped and whitespace/control-bearing values are
+ * rejected at decode.
  */
 
 import { describe, it, expect } from "vitest";
@@ -22,12 +23,28 @@ import {
   type SshDestination,
 } from "../../src/ssh/destination";
 
+// Printable, non-whitespace, non-dash-leading text.
+const safeString = (maxLength: number) =>
+  fc.string({
+    minLength: 1,
+    maxLength,
+    unit: fc.constantFrom(
+      ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:_[]@%é".split(
+        "",
+      ),
+    ),
+  });
+
 // A destination arbitrary: non-empty host, optional user, optional port.
 const destArb = fc.record({
-  host: fc.string({ minLength: 1 }),
-  user: fc.option(fc.string(), { nil: undefined }),
+  host: safeString(20),
+  user: fc.option(safeString(10), { nil: undefined }),
   port: fc.option(fc.integer({ min: 1, max: 65535 }), { nil: undefined }),
 });
+
+function authorityHex(payload: unknown): string {
+  return Buffer.from(JSON.stringify(payload), "utf-8").toString("hex");
+}
 
 describe("authority encode/decode round-trip", () => {
   it("decodeAuthority reverses encodeAuthority for any destination", () => {
@@ -54,6 +71,18 @@ describe("authority encode/decode round-trip", () => {
           user: dest.user,
           port: dest.port,
         });
+      }),
+    );
+  });
+
+  it("throws for option-shaped or whitespace-bearing values", () => {
+    fc.assert(
+      fc.property(fc.string(), (rest) => {
+        expect(() => decodeAuthority(authorityHex({ hostName: `-${rest}` }))).toThrow();
+        expect(() => decodeAuthority(authorityHex({ hostName: `a ${rest}` }))).toThrow();
+        expect(() =>
+          decodeAuthority(authorityHex({ hostName: "h", user: `-${rest}` })),
+        ).toThrow();
       }),
     );
   });

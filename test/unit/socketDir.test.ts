@@ -111,3 +111,133 @@ describe("disposeSocketDir", () => {
     expect(fsMock.rmSync).not.toHaveBeenCalled();
   });
 });
+
+/** Run fn with process.getuid pinned to `uid`. */
+function withUid<T>(uid: number, fn: () => T): T {
+  const desc = Object.getOwnPropertyDescriptor(process, "getuid");
+  Object.defineProperty(process, "getuid", {
+    value: () => uid,
+    configurable: true,
+  });
+  try {
+    return fn();
+  } finally {
+    if (desc) Object.defineProperty(process, "getuid", desc);
+    else delete (process as unknown as { getuid?: unknown }).getuid;
+  }
+}
+
+describe("createPrivateSocketDir", () => {
+  it("creates a fresh 0700 dir per call (not cached)", async () => {
+    fsMock.mkdtempSync
+      .mockReturnValueOnce("/tmp/zygos-111")
+      .mockReturnValueOnce("/tmp/zygos-222");
+    const { createPrivateSocketDir } = await load();
+
+    expect(createPrivateSocketDir("linux")).toBe("/tmp/zygos-111");
+    expect(createPrivateSocketDir("linux")).toBe("/tmp/zygos-222");
+    expect(fsMock.chmodSync).toHaveBeenCalledWith("/tmp/zygos-111", 0o700);
+    expect(fsMock.chmodSync).toHaveBeenCalledWith("/tmp/zygos-222", 0o700);
+  });
+
+  it("creates nothing on win32 (named pipes)", async () => {
+    const { createPrivateSocketDir } = await load();
+    expect(createPrivateSocketDir("win32")).toBe(os.tmpdir());
+    expect(fsMock.mkdtempSync).not.toHaveBeenCalled();
+  });
+});
+
+describe("isPrivateSocketDir", () => {
+  const dir = "/tmp/zygos-abc";
+
+  it("accepts a real 0700 dir owned by us", async () => {
+    fsMock.lstatSync.mockReturnValue({
+      isDirectory: () => true,
+      isSymbolicLink: () => false,
+      mode: 0o40700,
+      uid: 1000,
+    });
+    const { isPrivateSocketDir } = await load();
+    expect(withUid(1000, () => isPrivateSocketDir(dir, "linux"))).toBe(true);
+  });
+
+  it("rejects a group- or world-accessible dir", async () => {
+    fsMock.lstatSync.mockReturnValue({
+      isDirectory: () => true,
+      isSymbolicLink: () => false,
+      mode: 0o40755,
+      uid: 1000,
+    });
+    const { isPrivateSocketDir } = await load();
+    expect(withUid(1000, () => isPrivateSocketDir(dir, "linux"))).toBe(false);
+  });
+
+  it("rejects a dir owned by another user", async () => {
+    fsMock.lstatSync.mockReturnValue({
+      isDirectory: () => true,
+      isSymbolicLink: () => false,
+      mode: 0o40700,
+      uid: 999,
+    });
+    const { isPrivateSocketDir } = await load();
+    expect(withUid(1000, () => isPrivateSocketDir(dir, "linux"))).toBe(false);
+  });
+
+  it("rejects a symlink or a non-directory", async () => {
+    const { isPrivateSocketDir } = await load();
+    fsMock.lstatSync.mockReturnValue({
+      isDirectory: () => false,
+      isSymbolicLink: () => true,
+      mode: 0o40700,
+      uid: 1000,
+    });
+    expect(withUid(1000, () => isPrivateSocketDir(dir, "linux"))).toBe(false);
+    fsMock.lstatSync.mockReturnValue({
+      isDirectory: () => false,
+      isSymbolicLink: () => false,
+      mode: 0o100700,
+      uid: 1000,
+    });
+    expect(withUid(1000, () => isPrivateSocketDir(dir, "linux"))).toBe(false);
+  });
+
+  it("rejects a missing path", async () => {
+    fsMock.lstatSync.mockImplementation(() => {
+      throw new Error("ENOENT");
+    });
+    const { isPrivateSocketDir } = await load();
+    expect(withUid(1000, () => isPrivateSocketDir(dir, "linux"))).toBe(false);
+  });
+
+  it("is always true on win32 (named pipes)", async () => {
+    const { isPrivateSocketDir } = await load();
+    expect(isPrivateSocketDir("whatever", "win32")).toBe(true);
+  });
+});
+
+describe("removeSocketDir", () => {
+  it("removes a dir under the /tmp/zygos- prefix", async () => {
+    const { removeSocketDir } = await load();
+    removeSocketDir("/tmp/zygos-abc");
+    expect(fsMock.rmSync).toHaveBeenCalledWith("/tmp/zygos-abc", {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  it("refuses a path outside the prefix", async () => {
+    const { removeSocketDir } = await load();
+    removeSocketDir("/var/tmp/zygos-abc");
+    expect(fsMock.rmSync).not.toHaveBeenCalled();
+  });
+
+  it("refuses a symlink", async () => {
+    fsMock.lstatSync.mockReturnValue({
+      isDirectory: () => true,
+      isSymbolicLink: () => true,
+    });
+    const { removeSocketDir } = await load();
+    removeSocketDir("/tmp/zygos-abc");
+    expect(fsMock.rmSync).not.toHaveBeenCalled();
+  });
+});

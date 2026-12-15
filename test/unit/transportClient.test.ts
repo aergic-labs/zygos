@@ -84,6 +84,11 @@ function goAvailable(): boolean {
 }
 
 const hasGo = goAvailable();
+if (!hasGo) {
+  console.warn(
+    "[transportClient.test] `go` not on PATH: skipping the Go transport server suite",
+  );
+}
 
 describe.skipIf(!hasGo)("TransportClient (Go server)", () => {
   let binPath: string;

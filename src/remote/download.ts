@@ -40,6 +40,34 @@ const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 /** Network errors that warrant a retry. */
 const RETRY_ERRORS = new Set(["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT"]);
 
+/**
+ * True for hosts that name the local machine: local mirrors may be plain
+ * HTTP, nothing else is.
+ */
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (h === "localhost" || h === "::1" || h === "[::1]") return true;
+  return /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+/**
+ * Refuse anything but https, or plain http to loopback. The body is a
+ * tarball that is extracted and executed on the remote.
+ */
+export function assertSecureUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid download URL: ${url}`);
+  }
+  if (parsed.protocol === "https:") return;
+  if (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)) return;
+  throw new Error(
+    `Refusing to fetch ${url} over ${parsed.protocol}; https required`,
+  );
+}
+
 /** Progress callback: (downloadedBytes, totalBytes | undefined). */
 export type DownloadProgressFn = (
   downloaded: number,
@@ -91,6 +119,7 @@ export async function downloadToBuffer(
   url: string,
   onProgress?: DownloadProgressFn,
 ): Promise<Buffer> {
+  assertSecureUrl(url);
   const dir = configuredCachePath;
   if (dir) {
     try {
@@ -127,8 +156,8 @@ export async function downloadToBuffer(
 
 /**
  * Raw node:https fetch with manual redirect loop, inactivity timeout, and
- * a small retry loop for transient errors. Per-hop HTTPS-only guard: if
- * the request started over HTTPS, every redirect hop must stay HTTPS.
+ * a small retry loop for transient errors. Every redirect hop must be a
+ * secure URL (see assertSecureUrl).
  */
 function fetchWithRetries(
   url: string,
@@ -175,10 +204,6 @@ function fetchOnce(
     // for small bodies that never cross 1 MiB.
     let lastReportedBytes = -(1 << 20);
     const PROGRESS_BYTE_STEP = 1 << 20;
-    // If the download starts over HTTPS, every hop must stay HTTPS. A
-    // redirect to plain HTTP would silently downgrade a tarball that is
-    // extracted and executed on the remote - a MITM foothold for RCE.
-    const httpsOnly = url.startsWith("https:");
 
     const fail = (err: Error) => {
       if (settled) return;
@@ -202,12 +227,10 @@ function fetchOnce(
             return;
           }
           const next = new URL(location, u).href;
-          if (httpsOnly && !next.startsWith("https:")) {
-            fail(
-              new Error(
-                `Refusing to follow HTTPS->non-HTTPS redirect to ${next}`,
-              ),
-            );
+          try {
+            assertSecureUrl(next);
+          } catch (err) {
+            fail(err instanceof Error ? err : new Error(String(err)));
             return;
           }
           attempt(next, redirectsLeft - 1);

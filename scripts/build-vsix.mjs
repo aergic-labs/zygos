@@ -135,6 +135,17 @@ try {
     }
   }
 
+  // The tunnel binaries ship in the VSIX; a missing one would produce a
+  // package that cannot start the transport on the remote.
+  for (const bin of ["tunnel-linux-x64", "tunnel-linux-arm64"]) {
+    const p = path.join(root, "tools", "tunnel", bin);
+    if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
+      throw new Error(
+        `Missing ${path.relative(root, p)}. Run 'make tunnel' before packaging.`,
+      );
+    }
+  }
+
   console.log(`Building for ${target}...`);
   execSync("node esbuild.config.mjs", {
     cwd: root,
@@ -216,8 +227,16 @@ try {
     }
   }
 
+  // Run the repo's own vsce: `npx vsce` from the staging dir (outside the
+  // repo) has no node_modules to resolve and downloads a deprecated one.
+  const vsceBin = path.join(
+    root,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "vsce.cmd" : "vsce",
+  );
   execSync(
-    `npx vsce package --no-dependencies --allow-missing-repository --allow-star-activation -o ${outPath}`,
+    `"${vsceBin}" package --no-dependencies --allow-missing-repository --allow-star-activation -o "${outPath}"`,
     {
       cwd: stageDir,
       stdio: "inherit",

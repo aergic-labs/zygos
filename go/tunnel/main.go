@@ -137,9 +137,18 @@ func main() {
 	}
 }
 
+// unauthenticatedReadTimeout bounds how long a connection may hold a
+// goroutine before it proves it holds the bearer token. Var for tests.
+var unauthenticatedReadTimeout = 10 * time.Second
+
 func handleConn(conn net.Conn) {
 	defer conn.Close()
-	touch()
+
+	// An unauthenticated peer gets a short window for the token and request
+	// header, and does not reset the idle timer until it authenticates.
+	if err := conn.SetReadDeadline(time.Now().Add(unauthenticatedReadTimeout)); err != nil {
+		return
+	}
 
 	tok := make([]byte, tokenLen)
 	if _, err := io.ReadFull(conn, tok); err != nil {
@@ -151,6 +160,12 @@ func handleConn(conn net.Conn) {
 
 	hdr := make([]byte, 6)
 	if _, err := io.ReadFull(conn, hdr); err != nil {
+		return
+	}
+	touch()
+	// Authenticated: long-running ops must not be cut by the handshake
+	// deadline.
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return
 	}
 	op := hdr[0]
@@ -273,6 +288,7 @@ func doSpawn(conn net.Conn, args []byte) {
 	}
 	cmd := exec.Command(a.Cmd, a.Args...)
 	cmd.Dir = a.Cwd
+	setProcessGroup(cmd)
 	if a.Env != nil {
 		cmd.Env = envSlice(a.Env)
 	}
@@ -538,12 +554,7 @@ func doKill(conn net.Conn, args []byte) {
 		_ = writeResp(conn, stBadReq, nil)
 		return
 	}
-	proc, err := os.FindProcess(a.PID)
-	if err != nil {
-		_ = writeResp(conn, stError, nil)
-		return
-	}
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
+	if err := killProcessGroup(a.PID); err != nil {
 		_ = writeResp(conn, stError, nil)
 		return
 	}

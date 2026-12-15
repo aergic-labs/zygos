@@ -22,13 +22,26 @@ describe("LogTailer", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("emits the last N lines on start (seek-back)", async () => {
+  it("does not replay existing lines by default", async () => {
+    fs.writeFileSync(logPath, "a\nb\nc\n");
+
+    const emitted: string[] = [];
+    const tailer = new LogTailer(logPath, (l) => emitted.push(l));
+    await tailer.start();
+    tailer.dispose();
+
+    expect(emitted).toEqual([]);
+  });
+
+  it("emits the last N lines on start with replay", async () => {
     const lines: string[] = [];
     for (let i = 0; i < 300; i++) lines.push(`line ${i}`);
     fs.writeFileSync(logPath, lines.join("\n") + "\n");
 
     const emitted: string[] = [];
-    const tailer = new LogTailer(logPath, (l) => emitted.push(l));
+    const tailer = new LogTailer(logPath, (l) => emitted.push(l), {
+      replay: true,
+    });
     await tailer.start();
     tailer.dispose();
 
@@ -38,11 +51,13 @@ describe("LogTailer", () => {
     expect(emitted[199]).toBe("line 299");
   });
 
-  it("emits all lines if fewer than seek-back limit", async () => {
+  it("emits all lines with replay if fewer than seek-back limit", async () => {
     fs.writeFileSync(logPath, "a\nb\nc\n");
 
     const emitted: string[] = [];
-    const tailer = new LogTailer(logPath, (l) => emitted.push(l));
+    const tailer = new LogTailer(logPath, (l) => emitted.push(l), {
+      replay: true,
+    });
     await tailer.start();
     tailer.dispose();
 
@@ -65,7 +80,7 @@ describe("LogTailer", () => {
 
     tailer.dispose();
 
-    expect(emitted).toContain("existing");
+    expect(emitted).not.toContain("existing");
     expect(emitted).toContain("new line");
   });
 
@@ -93,7 +108,6 @@ describe("LogTailer", () => {
 
     tailer.dispose();
 
-    expect(emitted).toContain("complete");
     expect(emitted).not.toContain("partial without newline");
   });
 });

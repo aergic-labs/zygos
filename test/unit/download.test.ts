@@ -197,3 +197,37 @@ describe("downloadToBuffer cache", () => {
     expect(hits).toBe(1);
   });
 });
+
+describe("downloadToBuffer URL scheme", () => {
+  it("refuses plain http to a non-loopback host before touching the network", async () => {
+    await expect(
+      downloadToBuffer("http://example.invalid/server.tar.gz"),
+    ).rejects.toThrow(/Refusing to fetch/);
+  });
+
+  it("allows plain http to loopback", async () => {
+    const port = await startServer((_req, res) => {
+      res.writeHead(200, { "Content-Length": "2" });
+      res.end("ok");
+    });
+    expect(
+      (await downloadToBuffer(`http://127.0.0.1:${port}/`)).toString(),
+    ).toBe("ok");
+  });
+
+  it("refuses a redirect hop to plain http on a non-loopback host", async () => {
+    const port = await startServer((_req, res) => {
+      res.writeHead(302, { Location: "http://example.invalid/server.tar.gz" });
+      res.end();
+    });
+    await expect(
+      downloadToBuffer(`http://127.0.0.1:${port}/`),
+    ).rejects.toThrow(/Refusing to fetch/);
+  });
+
+  it("refuses an unsupported scheme", async () => {
+    await expect(downloadToBuffer("file:///etc/passwd")).rejects.toThrow(
+      /Refusing to fetch/,
+    );
+  });
+});

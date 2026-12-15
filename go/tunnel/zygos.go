@@ -274,8 +274,12 @@ func stripComponents(name string, n int) (string, bool) {
 // doExtract reads a gzip-compressed tarball from the connection body and
 // extracts it to Dest. Strips the first StripComponents path components
 // from each entry. Creates dirs, regular files, and symlinks; preserves
-// modes. Hardlinks, devices, and other special types are skipped (the
-// server tarball doesn't use them).
+// permission bits. Hardlinks, devices, and other special types are skipped
+// (the server tarball doesn't use them).
+//
+// Every write goes through an os.Root, so a symlink entry cannot redirect a
+// later entry (or a mkdir) outside Dest: resolution leaving the root fails
+// the extract.
 func doExtract(conn net.Conn, args []byte) {
 	var a extractArgs
 	if err := json.Unmarshal(args, &a); err != nil || a.Dest == "" {
@@ -287,6 +291,12 @@ func doExtract(conn net.Conn, args []byte) {
 		_ = writeResp(conn, stError, nil)
 		return
 	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		_ = writeResp(conn, stError, nil)
+		return
+	}
+	defer root.Close()
 
 	gz, err := gzip.NewReader(conn)
 	if err != nil {
@@ -318,21 +328,33 @@ func doExtract(conn net.Conn, args []byte) {
 			_ = writeResp(conn, stBadReq, nil)
 			return
 		}
-		target := filepath.Join(dest, rel)
+		name := filepath.FromSlash(rel)
+		parent := filepath.Dir(name)
 
-		mode := hdr.FileInfo().Mode()
+		// Permission bits only: os.Root refuses setuid/setgid/sticky.
+		mode := hdr.FileInfo().Mode().Perm()
+		ensureParent := func() bool {
+			if parent == "." {
+				return true
+			}
+			if err := root.MkdirAll(parent, 0755); err != nil {
+				_ = writeResp(conn, stError, nil)
+				return false
+			}
+			return true
+		}
+
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, mode); err != nil {
+			if err := root.MkdirAll(name, mode); err != nil {
 				_ = writeResp(conn, stError, nil)
 				return
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				_ = writeResp(conn, stError, nil)
+			if !ensureParent() {
 				return
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 			if err != nil {
 				_ = writeResp(conn, stError, nil)
 				return
@@ -344,12 +366,11 @@ func doExtract(conn net.Conn, args []byte) {
 			}
 			_ = f.Close()
 		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				_ = writeResp(conn, stError, nil)
+			if !ensureParent() {
 				return
 			}
-			_ = os.Remove(target)
-			if err := os.Symlink(hdr.Linkname, target); err != nil {
+			_ = root.Remove(name)
+			if err := root.Symlink(hdr.Linkname, name); err != nil {
 				_ = writeResp(conn, stError, nil)
 				return
 			}

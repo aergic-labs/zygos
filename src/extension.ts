@@ -28,7 +28,8 @@ import {
 } from "./remote/folderHistory";
 import { registerServerDownloadPanel } from "./webviews/serverDownloadPanel";
 import { FORK_TEMPLATES } from "./platform/forkTemplates";
-import { initCache, disposeCache } from "./ssh/askpassCache";
+import { initCache, disposeCache, clearAllCached } from "./ssh/askpassCache";
+import { safeRemoteAuthority } from "./common/env";
 import { initSshSessionSecret, disposeSshSessionSecret, sshSessionSecretReady } from "./ssh/sshSessionSecret";
 import { initVscodiumFeed } from "./remote/vscodiumFeed";
 import { configureDownloadCache, maybePruneCache } from "./remote/download";
@@ -79,16 +80,9 @@ export async function activate(
     // Not the apex local window: register only the scheme this window
     // needs. A plain SSH window uses its own scheme; a devcontainer
     // window uses the chained parent's scheme.
-    let remoteAuthority: string | undefined;
-    try {
-      remoteAuthority = (vscode.env as { remoteAuthority?: string })
-        .remoteAuthority;
-    } catch {
-      remoteAuthority = undefined;
-    }
     const scheme = currentResolverScheme(
       vscode.env.remoteName,
-      remoteAuthority,
+      safeRemoteAuthority(),
     );
     authorityChoice = {
       prefix: scheme,
@@ -284,6 +278,17 @@ export async function activate(
   // sessions/transports so the next resolve() starts fresh. With the
   // legacy fallback removed in 0.9.0, this is the workaround for
   // half-open TCP cases heal-on-wake can't probe for.
+  // Cached passwords and passphrases survive a reset of the in-memory
+  // state; this is the way to drop them on demand.
+  context.subscriptions.push(
+    vscode.commands.registerCommand("zygos.clearAskpassCache", async () => {
+      await clearAllCached();
+      void vscode.window.showInformationMessage(
+        "Zygos: cached SSH passwords and passphrases cleared.",
+      );
+    }),
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "zygos.resetAllSshState",

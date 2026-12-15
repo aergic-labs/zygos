@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { resolveTemplateUrl } from "./url";
+import { assertSecureUrl } from "./download";
 import type { DownloadTemplateInfo, MinimalLogger } from "../platform/downloadTypes";
 
 export interface ChecksumResult {
@@ -61,6 +62,7 @@ async function fetchSidecarChecksum(
   fetchFn: typeof fetch,
 ): Promise<string | undefined> {
   const sidecarUrl = `${downloadUrl}.${algo}`;
+  assertSecureUrl(sidecarUrl);
   const res = await fetchFn(sidecarUrl, {
     signal: AbortSignal.timeout(15_000),
   });
@@ -84,6 +86,7 @@ async function fetchManifestChecksum(
   field: string,
   fetchFn: typeof fetch,
 ): Promise<string | undefined> {
+  assertSecureUrl(manifestUrl);
   const res = await fetchFn(manifestUrl, {
     signal: AbortSignal.timeout(15_000),
   });

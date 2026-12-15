@@ -10,6 +10,7 @@ import {
   encodeAuthority,
   decodeAuthority,
   parseAuthority,
+  validateSshDestination,
 } from "../../src/ssh/destination";
 
 describe("parseSshDestination", () => {
@@ -40,6 +41,56 @@ describe("parseSshDestination", () => {
   it("rejects empty string", () => {
     expect(() => parseSshDestination("")).toThrow();
   });
+
+  it("rejects a host starting with a dash", () => {
+    expect(() => parseSshDestination("-oProxyCommand=touch /tmp/x")).toThrow();
+  });
+
+  it("rejects a user starting with a dash", () => {
+    expect(() => parseSshDestination("-oProxyCommand=x@host")).toThrow();
+  });
+
+  it("rejects whitespace and control characters in host", () => {
+    expect(() => parseSshDestination("bad host")).toThrow();
+    expect(() => parseSshDestination("ho\nst")).toThrow();
+    expect(() => parseSshDestination("ho\x00st")).toThrow();
+  });
+
+  it("rejects an out-of-range port", () => {
+    expect(() => parseSshDestination("host:0")).toThrow();
+    expect(() => parseSshDestination("host:70000")).toThrow();
+  });
+});
+
+describe("validateSshDestination", () => {
+  it("accepts ordinary destinations", () => {
+    expect(validateSshDestination({ host: "example.com" })).toEqual({
+      host: "example.com",
+    });
+    expect(
+      validateSshDestination({ host: "10.0.0.1", user: "dev", port: 2222 }),
+    ).toEqual({ host: "10.0.0.1", user: "dev", port: 2222 });
+    expect(validateSshDestination({ host: "::1" })).toEqual({ host: "::1" });
+  });
+
+  const bad: Array<[string, { host: string; user?: string; port?: number }]> = [
+    ["empty host", { host: "" }],
+    ["dash host", { host: "-oProxyCommand=x" }],
+    ["dash user", { host: "h", user: "-x" }],
+    ["empty user", { host: "h", user: "" }],
+    ["space in host", { host: "a b" }],
+    ["tab in user", { host: "h", user: "a\tb" }],
+    ["newline in host", { host: "a\nb" }],
+    ["port zero", { host: "h", port: 0 }],
+    ["port too large", { host: "h", port: 65536 }],
+    ["fractional port", { host: "h", port: 22.5 }],
+    ["nan port", { host: "h", port: Number.NaN }],
+  ];
+  for (const [name, dest] of bad) {
+    it(`rejects ${name}`, () => {
+      expect(() => validateSshDestination(dest)).toThrow();
+    });
+  }
 });
 
 describe("formatSshDestination", () => {
@@ -72,6 +123,22 @@ describe("authority encode/decode", () => {
     const encoded = encodeAuthority(dest);
     const decoded = decodeAuthority(encoded);
     expect(decoded).toEqual(dest);
+  });
+
+  it("rejects an option-shaped host in a decoded authority", () => {
+    const hex = Buffer.from(
+      JSON.stringify({ hostName: "-oProxyCommand=touch /tmp/x" }),
+      "utf-8",
+    ).toString("hex");
+    expect(() => decodeAuthority(hex)).toThrow();
+  });
+
+  it("rejects wrong field types in a decoded authority", () => {
+    const enc = (v: unknown) =>
+      Buffer.from(JSON.stringify(v), "utf-8").toString("hex");
+    expect(() => decodeAuthority(enc({ hostName: 7 }))).toThrow();
+    expect(() => decodeAuthority(enc({ hostName: "h", user: 7 }))).toThrow();
+    expect(() => decodeAuthority(enc({ hostName: "h", port: "22" }))).toThrow();
   });
 
   it("parseAuthority returns null for non-ssh-remote authority", () => {

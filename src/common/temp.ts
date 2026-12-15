@@ -60,20 +60,68 @@ export function socketDirPrefix(platform: NodeJS.Platform): string {
 let cachedSocketDir: string | undefined;
 
 /**
- * Remove the socket directory created by {@link socketDir}. Best effort, and
- * only for a directory we created: literal `/tmp/zygos-` prefix, a real
- * directory, not a symlink.
+ * Remove a socket directory we created. Best effort, and only for a
+ * directory with the literal `/tmp/zygos-` prefix that is a real directory,
+ * not a symlink.
  */
-export function disposeSocketDir(): void {
-  const dir = cachedSocketDir;
-  cachedSocketDir = undefined;
-  if (!dir || !dir.startsWith("/tmp/zygos-")) return;
+export function removeSocketDir(dir: string): void {
+  if (!dir.startsWith("/tmp/zygos-")) return;
   try {
     const st = fs.lstatSync(dir);
     if (!st.isDirectory() || st.isSymbolicLink()) return;
     fs.rmSync(dir, { recursive: true, force: true });
   } catch {
     // Best effort: the OS tmp cleaner handles anything left behind.
+  }
+}
+
+/**
+ * Remove the socket directory created by {@link socketDir}. Best effort, and
+ * only for a directory we created.
+ */
+export function disposeSocketDir(): void {
+  const dir = cachedSocketDir;
+  cachedSocketDir = undefined;
+  if (dir) removeSocketDir(dir);
+}
+
+/**
+ * Private (0700) socket dir for one detached server. Not cached and not
+ * removed on deactivate: the server owns its dir and removes it on exit.
+ */
+export function createPrivateSocketDir(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32") return socketDirPrefix(platform);
+  const dir = fs.mkdtempSync(socketDirPrefix(platform));
+  try {
+    // mkdtemp already uses 0700; the umask can only tighten it.
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // Best effort; the directory is ours and already 0700.
+  }
+  return dir;
+}
+
+/**
+ * True when `dir` is a real directory owned by this user with mode 0700.
+ * Named pipes on Windows are covered by their own ACLs.
+ */
+export function isPrivateSocketDir(
+  dir: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform === "win32") return true;
+  try {
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory() || st.isSymbolicLink()) return false;
+    if ((st.mode & 0o777) !== 0o700) return false;
+    if (typeof process.getuid === "function" && st.uid !== process.getuid()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 

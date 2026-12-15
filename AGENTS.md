@@ -6,6 +6,14 @@ When the user says "stop", "STOP", "wait", "hold on", or any similar
 interruption; stop immediately. Do not finish your thought. Do not run one
 more tool. Do not add a closing sentence. End your turn right then.
 
+## Critical: Answer first; edit only on explicit go
+
+Treat questions, commentary, observations, and mixed question-plus-statement
+turns as read-only: answer the question, state your proposal if any, and end
+your turn. Wait for an explicit go ("fix it", "implement", "do that", "both",
+"all", "ship it") in a later turn before editing files, installing, or
+committing.
+
 ## Critical: Never revert or discard working-tree changes
 
 Never run `git checkout`, `git reset`, `git restore`, `git clean`, or any

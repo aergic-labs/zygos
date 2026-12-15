@@ -1,0 +1,94 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"testing"
+	"time"
+)
+
+func useTestBearer(t *testing.T) []byte {
+	t.Helper()
+	orig := bearer
+	tok := bytes.Repeat([]byte{0xab}, tokenLen)
+	bearer = tok
+	t.Cleanup(func() { bearer = orig })
+	return tok
+}
+
+func TestHandleConnHandshakeDeadline(t *testing.T) {
+	orig := unauthenticatedReadTimeout
+	unauthenticatedReadTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { unauthenticatedReadTimeout = orig })
+
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+
+	done := make(chan struct{})
+	go func() {
+		handleConn(server)
+		close(done)
+	}()
+
+	// Nothing is written: the peer never sends the token.
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handleConn did not return on the handshake deadline")
+	}
+}
+
+func TestHandleConnBadTokenDoesNotTouchIdleTimer(t *testing.T) {
+	useTestBearer(t)
+	before := time.Now().Add(-time.Hour)
+	lastAct = before
+
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		handleConn(server)
+		close(done)
+	}()
+
+	if _, err := client.Write(make([]byte, tokenLen)); err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	<-done
+
+	if !lastAct.Equal(before) {
+		t.Fatal("an unauthenticated connection reset the idle timer")
+	}
+}
+
+func TestHandleConnGoodTokenTouchesIdleTimer(t *testing.T) {
+	tok := useTestBearer(t)
+	before := time.Now().Add(-time.Hour)
+	lastAct = before
+
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		handleConn(server)
+		close(done)
+	}()
+
+	// Token, then a 6-byte request header with an unknown op and no args.
+	req := append(append([]byte{}, tok...), 0xff, 0, 0, 0, 0, 0)
+	if _, err := client.Write(req); err != nil {
+		t.Fatal(err)
+	}
+	// Drain the default-op response so the server's write does not block on
+	// the synchronous pipe.
+	resp := make([]byte, 5)
+	if _, err := io.ReadFull(client, resp); err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	<-done
+	_ = client.Close()
+
+	if !lastAct.After(before) {
+		t.Fatal("an authenticated connection did not touch the idle timer")
+	}
+}

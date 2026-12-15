@@ -146,11 +146,30 @@ vi.mock("../../src/net/socks5", () => ({
   ) => socks5ConnectMock(host, socksPort, targetHost, targetPort, timeoutMs),
 }));
 
+// Spy wrapper for copyAuthFiles: records calls, then delegates to the real
+// implementation. Lets tests assert whether auth files were forwarded.
+export const copyAuthFilesMock = vi.fn<
+  (conn: any, home: string, adapter: any, logger: any) => void
+>();
+vi.mock("../../src/remote/authToken", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../src/remote/authToken")>();
+  return {
+    ...actual,
+    copyAuthFiles: async (...args: Parameters<typeof actual.copyAuthFiles>) => {
+      copyAuthFilesMock(...args);
+      return actual.copyAuthFiles(...args);
+    },
+  };
+});
+
 import {
   SshRemoteResolver,
   type ConnectionFactory,
   generateToken,
   findFreePort,
+  isPortFree,
+  connectWithSocksRetry,
   waitForPort,
   collectProxyEnv,
   registerLabelFormatter,
@@ -272,6 +291,133 @@ describe("findFreePort", () => {
       srv.on("error", reject);
     });
     srv.close();
+  });
+});
+
+describe("auth file forwarding setting (session path)", () => {
+  let resolver: SshRemoteResolver;
+  let fake: MockSshConnection;
+
+  beforeEach(() => {
+    resetConfig();
+    setConfig("zygos.askpass", false);
+    resetStatusBarItems();
+    sessionSecretReady = true;
+    (ZygosTransport as any).instances.length = 0;
+    probeTransportAliveMock.mockReset();
+    probeTransportAliveMock.mockResolvedValue(false);
+    transportExecMock.mockReset();
+    transportExecMock.mockResolvedValue({
+      stdout: Buffer.from(""),
+      stderr: Buffer.from(""),
+      exitCode: 0,
+      signal: null,
+    });
+    transportServerStatusMock.mockReset();
+    transportServerStatusMock.mockResolvedValue({
+      reusePort: 9999,
+      pid: 0,
+      alive: false,
+    });
+    transportWaitForFileMock.mockReset();
+    transportWaitForFileMock.mockResolvedValue(Buffer.from("9876\n"));
+    copyAuthFilesMock.mockClear();
+    fake = new MockSshConnection();
+    configureForSession(fake);
+    resolver = makeSessionResolver(fake);
+  });
+
+  afterEach(() => {
+    fake.stopSocksListeners();
+    resolver.dispose();
+  });
+
+  it("forwards auth files by default", async () => {
+    await resolver.resolve(authority("10.0.0.201"), { resolveAttempt: 1 });
+    expect(copyAuthFilesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips forwarding when zygos.forwardAuthToken is off", async () => {
+    setConfig("zygos.forwardAuthToken", false);
+    await resolver.resolve(authority("10.0.0.202"), { resolveAttempt: 1 });
+    expect(copyAuthFilesMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("isPortFree", () => {
+  it("is true for an unused port", async () => {
+    const port = await findFreePort();
+    expect(await isPortFree(port)).toBe(true);
+  });
+
+  it("is false while another listener holds the port", async () => {
+    const port = await findFreePort();
+    const srv = net.createServer();
+    await new Promise<void>((resolve) => srv.listen(port, "127.0.0.1", resolve));
+    expect(await isPortFree(port)).toBe(false);
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  });
+});
+
+describe("connectWithSocksRetry", () => {
+  it("returns the connection and port on first success", async () => {
+    const conn = {} as any;
+    const ports: number[] = [];
+    const r = await connectWithSocksRetry(async (p) => {
+      ports.push(p);
+      return conn;
+    }, noopLogger as any);
+    expect(ports).toHaveLength(1);
+    expect(r.conn).toBe(conn);
+    expect(r.socksPort).toBe(ports[0]);
+  });
+
+  it("retries once on a new port when the picked port is held", async () => {
+    const held: net.Server[] = [];
+    const conn = {} as any;
+    const ports: number[] = [];
+    const r = await connectWithSocksRetry(async (p) => {
+      ports.push(p);
+      if (ports.length === 1) {
+        const srv = net.createServer();
+        await new Promise<void>((resolve) => srv.listen(p, "127.0.0.1", resolve));
+        held.push(srv);
+        throw new Error("ssh session server exited before ready (code=1)");
+      }
+      return conn;
+    }, noopLogger as any);
+    for (const s of held) s.close();
+    expect(ports).toHaveLength(2);
+    expect(ports[1]).not.toBe(ports[0]);
+    expect(r.socksPort).toBe(ports[1]);
+    expect(r.conn).toBe(conn);
+  });
+
+  it("does not retry when the port is still free (not a bind failure)", async () => {
+    let calls = 0;
+    await expect(
+      connectWithSocksRetry(async () => {
+        calls++;
+        throw new Error("Permission denied (publickey)");
+      }, noopLogger as any),
+    ).rejects.toThrow(/Permission denied/);
+    expect(calls).toBe(1);
+  });
+
+  it("throws when the retry also fails", async () => {
+    const held: net.Server[] = [];
+    let calls = 0;
+    await expect(
+      connectWithSocksRetry(async (p) => {
+        calls++;
+        const srv = net.createServer();
+        await new Promise<void>((resolve) => srv.listen(p, "127.0.0.1", resolve));
+        held.push(srv);
+        throw new Error("bind failed");
+      }, noopLogger as any),
+    ).rejects.toThrow(/bind failed/);
+    for (const s of held) s.close();
+    expect(calls).toBe(2);
   });
 });
 

@@ -346,4 +346,36 @@ describe("fetchExpectedChecksum - manifest", () => {
     expect(result).toEqual({ reason: "no-source" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
+
+  it("does not fetch a sidecar over plain http", async () => {
+    const fetchFn = vi.fn();
+    const result = await fetchExpectedChecksum(
+      "http://example.invalid/server.tar.gz",
+      makeInfo({ checksumAlgo: "sha256" }),
+      "linux",
+      "x64",
+      makeLogger(),
+      fetchFn as unknown as typeof fetch,
+    );
+    expect(result).toEqual({ reason: "no-source" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("does not fetch a manifest over plain http", async () => {
+    const fetchFn = vi.fn();
+    const result = await fetchExpectedChecksum(
+      "https://example.com/server.tar.gz",
+      makeInfo({
+        checksumMethod: "manifest",
+        manifestTemplate: "http://example.invalid/manifest.json",
+        manifestField: "sha256",
+      }),
+      "linux",
+      "x64",
+      makeLogger(),
+      fetchFn as unknown as typeof fetch,
+    );
+    expect(result).toEqual({ reason: "no-source" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
 });

@@ -16,6 +16,7 @@ type tarEntry struct {
 	name     string
 	typeflag byte
 	content  string
+	linkname string
 }
 
 func makeTarGz(t *testing.T, entries []tarEntry) []byte {
@@ -30,6 +31,9 @@ func makeTarGz(t *testing.T, entries []tarEntry) []byte {
 		}
 		if e.typeflag == tar.TypeReg {
 			hdr.Size = int64(len(e.content))
+		}
+		if e.typeflag == tar.TypeSymlink {
+			hdr.Linkname = e.linkname
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			t.Fatalf("write header %q: %v", e.name, err)
@@ -98,12 +102,12 @@ func runExtract(t *testing.T, dest string, strip int, tarGz []byte) byte {
 func TestDoExtractDotRooted(t *testing.T) {
 	dest := t.TempDir()
 	tarGz := makeTarGz(t, []tarEntry{
-		{"./", tar.TypeDir, ""},
-		{"./node", tar.TypeReg, "node\n"},
-		{"./out/", tar.TypeDir, ""},
-		{"./out/server-main.js", tar.TypeReg, "main\n"},
-		{"./bin/", tar.TypeDir, ""},
-		{"./bin/codium-server", tar.TypeReg, "srv\n"},
+		{"./", tar.TypeDir, "", ""},
+		{"./node", tar.TypeReg, "node\n", ""},
+		{"./out/", tar.TypeDir, "", ""},
+		{"./out/server-main.js", tar.TypeReg, "main\n", ""},
+		{"./bin/", tar.TypeDir, "", ""},
+		{"./bin/codium-server", tar.TypeReg, "srv\n", ""},
 	})
 
 	if status := runExtract(t, dest, 1, tarGz); status != stOK {
@@ -126,8 +130,8 @@ func TestDoExtractDotRooted(t *testing.T) {
 func TestDoExtractEscapeNeutralized(t *testing.T) {
 	dest := t.TempDir()
 	tarGz := makeTarGz(t, []tarEntry{
-		{"top/", tar.TypeDir, ""},
-		{"top/../../escape.txt", tar.TypeReg, "pwn"},
+		{"top/", tar.TypeDir, "", ""},
+		{"top/../../escape.txt", tar.TypeReg, "pwn", ""},
 	})
 
 	if status := runExtract(t, dest, 1, tarGz); status != stOK {
@@ -139,5 +143,67 @@ func TestDoExtractEscapeNeutralized(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dest), "escape.txt")); err == nil {
 		t.Errorf("escape.txt escaped dest")
+	}
+}
+
+// requireSymlinks skips when the platform cannot create symlinks (Windows
+// without Developer Mode or admin).
+func requireSymlinks(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Symlink("target", filepath.Join(dir, "link")); err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+}
+
+func TestDoExtractSymlinkEscapeBlocked(t *testing.T) {
+	requireSymlinks(t)
+	valid := []struct {
+		name     string
+		linkname string
+		entry    string
+	}{
+		{"absolute link", "/", "escaped.txt"},
+		{"parent link", "../../..", "escaped.txt"},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			dest := t.TempDir()
+			outside := filepath.Join(filepath.Dir(dest), tc.entry)
+			_ = os.Remove(outside)
+			tarGz := makeTarGz(t, []tarEntry{
+				{"top/", tar.TypeDir, "", ""},
+				{"top/link", tar.TypeSymlink, "", tc.linkname},
+				{"top/link/" + tc.entry, tar.TypeReg, "pwn", ""},
+			})
+
+			if status := runExtract(t, dest, 1, tarGz); status == stOK {
+				t.Fatalf("extract succeeded through an escaping symlink")
+			}
+			if _, err := os.Stat(outside); err == nil {
+				t.Fatalf("%s was written outside dest", tc.entry)
+			}
+		})
+	}
+}
+
+func TestDoExtractInternalSymlinkKept(t *testing.T) {
+	requireSymlinks(t)
+	dest := t.TempDir()
+	tarGz := makeTarGz(t, []tarEntry{
+		{"top/", tar.TypeDir, "", ""},
+		{"top/real.txt", tar.TypeReg, "data", ""},
+		{"top/link.txt", tar.TypeSymlink, "", "real.txt"},
+	})
+
+	if status := runExtract(t, dest, 1, tarGz); status != stOK {
+		t.Fatalf("status = %d, want %d", status, stOK)
+	}
+	target, err := os.Readlink(filepath.Join(dest, "link.txt"))
+	if err != nil {
+		t.Fatalf("readlink: %v", err)
+	}
+	if target != "real.txt" {
+		t.Fatalf("link target = %q, want real.txt", target)
 	}
 }

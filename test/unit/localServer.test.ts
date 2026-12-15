@@ -22,6 +22,7 @@ import {
   cleanup,
   runExec,
   doRunShellCommand,
+  parseSocksPort,
   EXIT_PREFIX,
   EXIT_SUFFIX,
   type ServerState,
@@ -30,6 +31,32 @@ import type { SshSessionServerConfig } from "../../src/ssh/sshSession/protocol";
 import { createMockSshChild, type MockSshChild } from "../__mocks__/mockSshChild";
 
 const TOKEN = crypto.randomBytes(32).toString("hex");
+
+describe("parseSocksPort", () => {
+  it("parses a bare port", () => {
+    expect(parseSocksPort("41257")).toBe(41257);
+  });
+
+  it("parses addr:port and [addr]:port", () => {
+    expect(parseSocksPort("127.0.0.1:41257")).toBe(41257);
+    expect(parseSocksPort("[::1]:41257")).toBe(41257);
+  });
+
+  it("returns 0 for anything else", () => {
+    expect(parseSocksPort("abc")).toBe(0);
+    expect(parseSocksPort("127.0.0.1:abc")).toBe(0);
+    expect(parseSocksPort("")).toBe(0);
+  });
+
+  it("picks the port up from a -D argv pair", () => {
+    const config = makeConfig("/tmp/state.json");
+    const withLoopback = {
+      ...config,
+      sshArgs: ["-o", "ExitOnForwardFailure=yes", "-D", "127.0.0.1:40001"],
+    };
+    expect(createServerState(withLoopback, TOKEN, undefined, () => {}).socksPort).toBe(40001);
+  });
+});
 
 function makeConfig(dataFilePath: string): SshSessionServerConfig {
   return {
@@ -301,6 +328,18 @@ describe("ssh session server: /exec handler", () => {
     expect(JSON.parse(body.value).error).toBe("missing id or command");
   });
 
+  it("rejects an id that is not a safe token", async () => {
+    const req = mockRequest("POST", "/exec", {
+      id: "x'; rm -rf / #",
+      command: "echo hi",
+    });
+    const { res, status, body } = mockResponse();
+    await handleExec(state, req, res);
+    expect(status.value).toBe(400);
+    expect(JSON.parse(body.value).error).toBe("invalid id");
+    expect(child.stdinWrites).toHaveLength(0);
+  });
+
   it("rejects invalid json", async () => {
     const bodyData = Buffer.from("not json", "utf-8");
     const stream = Readable.from([bodyData]);
@@ -375,6 +414,33 @@ describe("ssh session server: /put-file handler", () => {
     await handlePutFile(state, req, res);
     expect(status.value).toBe(400);
     expect(JSON.parse(body.value).error).toBe("missing fields");
+  });
+
+  it("rejects an id that is not a safe token", async () => {
+    const req = mockRequest("POST", "/put-file", {
+      id: "pf$(id)",
+      path: "/tmp/test.txt",
+      content: Buffer.from("x").toString("base64"),
+    });
+    const { res, status, body } = mockResponse();
+    await handlePutFile(state, req, res);
+    expect(status.value).toBe(400);
+    expect(JSON.parse(body.value).error).toBe("invalid id");
+    expect(child.stdinWrites).toHaveLength(0);
+  });
+
+  it("rejects a mode that is not octal digits", async () => {
+    const req = mockRequest("POST", "/put-file", {
+      id: "pf2",
+      path: "/tmp/test.txt",
+      content: Buffer.from("x").toString("base64"),
+      mode: "0644; id",
+    });
+    const { res, status, body } = mockResponse();
+    await handlePutFile(state, req, res);
+    expect(status.value).toBe(400);
+    expect(JSON.parse(body.value).error).toBe("invalid mode");
+    expect(child.stdinWrites).toHaveLength(0);
   });
 
   it("rejects invalid json", async () => {
@@ -593,4 +659,24 @@ describe("ssh session server: /shutdown route", () => {
     expect(status.value).toBe(200);
     expect(called).toBe(true);
   });
+});
+
+describe("cleanup socket dir", () => {
+  it.skipIf(process.platform === "win32")(
+    "removes the server's private socket dir",
+    () => {
+      const dir = fs.mkdtempSync("/tmp/zygos-");
+      const sock = path.join(dir, "session.sock");
+      const dataFile = path.join(dir, "state.json");
+      fs.writeFileSync(sock, "");
+      fs.writeFileSync(dataFile, "{}");
+      const config = { ...makeConfig(dataFile), ipcHandlePath: sock };
+      const state = createServerState(config, TOKEN, undefined, () => {});
+
+      cleanup(state);
+
+      expect(fs.existsSync(sock)).toBe(false);
+      expect(fs.existsSync(dir)).toBe(false);
+    },
+  );
 });
