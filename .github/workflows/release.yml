@@ -1,0 +1,55 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/tunnel/go.mod
+          cache-dependency-path: go/tunnel/go.sum
+      - run: npm ci
+      - name: Compute next version
+        id: version
+        run: node scripts/release.mjs
+      - name: Commit version bump
+        if: steps.version.outputs.skip != 'true' && steps.version.outputs.commit == 'true'
+        run: |
+          git config user.name aergic-dev
+          git config user.email contact@aergic.com
+          git add package.json package-lock.json
+          git commit -m "chore(release): v${{ steps.version.outputs.version }} [skip ci]"
+          git push origin HEAD:main
+      - name: Build VSIXs
+        if: steps.version.outputs.skip != 'true'
+        run: make package
+      - name: Create GitHub Release
+        if: steps.version.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+          else
+            gh release create "$TAG" zygos-*.vsix --title "zygos $TAG" --generate-notes --target "$(git rev-parse HEAD)"
+          fi
