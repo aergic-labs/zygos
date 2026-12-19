@@ -4,9 +4,9 @@
     {
       "alpineArch": "x86_64",
       "runtimeArch": "x64",
-      "packageVersion": "1.37.0-r32",
-      "apkSha256": "97273277973f6290d6fa1aaf1480d21bef04f5c6ed176517e83ba8ad7129881a",
-      "binarySha256": "a41ebdd99ec25249e176c3ec27a89b5d1630fede267e747cee213107c50792d6"
+      "packageVersion": "1.37.0-r35",
+      "apkSha256": "c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da",
+      "binarySha256": "660728e2373b9043faa65932f26dfbb7291f9927bb9888451e42a4d2cbaff55e"
     },
     {
       "alpineArch": "aarch64",
