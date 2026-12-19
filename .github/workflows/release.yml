@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 concurrency:
   group: release-main
@@ -42,6 +43,11 @@ jobs:
       - name: Build VSIXs
         if: steps.version.outputs.skip != 'true'
         run: make package
+      - name: Publish to Open VSX
+        if: steps.version.outputs.skip != 'true'
+        run: |
+          npx --yes ovsx@1.5.0 publish zygos-kiro-*.vsix --trusted-publishing
+          npx --yes ovsx@1.5.0 publish zygos-vscodium-*.vsix --trusted-publishing
       - name: Create GitHub Release
         if: steps.version.outputs.skip != 'true'
         env:
