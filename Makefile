@@ -63,9 +63,9 @@ publish: package
 	$(NPX) ovsx publish zygos-kiro-$(VERSION).vsix --pat $$OVSX_PAT
 	$(NPX) ovsx publish zygos-vscodium-$(VERSION).vsix --pat $$OVSX_PAT
 
-# go-vet as a prerequisite: the Go-server tests skip silently when `go` is
-# not on PATH, and a failed vet is better than a quiet 19-test hole.
-test: go-vet
+# go-vet + tunnel as prerequisites: the Go-server tests skip silently when `go` is
+# not on PATH, and resolver tests need the built tunnel binaries.
+test: go-vet tunnel
 	$(NPX) vitest run
 
 # Lint across both languages: TS (tsc + eslint + knip) and Go (go vet).
