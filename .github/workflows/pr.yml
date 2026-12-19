@@ -56,22 +56,3 @@ jobs:
           name: vsix-${{ github.event.pull_request.number }}
           path: zygos-*.vsix
           retention-days: 7
-
-  macos:
-    needs: check
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/tunnel/go.mod
-          cache-dependency-path: go/tunnel/go.sum
-      - run: npm ci
-      - run: make check
-      - run: make build
