@@ -1,7 +1,10 @@
-// Compute the next release version from conventional commits since the last v* tag.
-// Updates package.json and package-lock.json when a bump is needed; emits GITHUB_OUTPUT.
+// Compute the next release version from conventional commits since the last v* tag,
+// stamp CHANGELOG.md's [Unreleased] section as the release notes, and emit GITHUB_OUTPUT.
+// Only feat/fix/perf/BREAKING ship; everything else lands on main without a release.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const dryRun = process.argv.includes('--dry-run');
 
@@ -10,6 +13,11 @@ function git(args) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();
+}
+
+function fail(message) {
+  console.error(`release: ${message}`);
+  process.exit(1);
 }
 
 function bumpVersion(version, bump) {
@@ -50,6 +58,45 @@ function analyzeCommits(messages) {
   return bump;
 }
 
+// Stamp the changelog and return the release notes. Fails when the section or
+// its footer links are not in the shape a release expects.
+function stampChangelog(version, lastTag, write) {
+  const lines = readFileSync('CHANGELOG.md', 'utf8').split('\n');
+  const heads = [];
+  lines.forEach((line, i) => {
+    if (line.startsWith('## ')) heads.push(i);
+  });
+  const open = heads.filter((i) => lines[i].trim() === '## [Unreleased]');
+  if (open.length !== 1) {
+    fail(`CHANGELOG.md needs exactly one '## [Unreleased]' heading, found ${open.length}`);
+  }
+  const start = open[0];
+  const end = heads.find((i) => i > start) ?? lines.length;
+  const notes = lines.slice(start + 1, end).join('\n').trim();
+  if (!notes) fail("CHANGELOG.md has no entries under '## [Unreleased]'");
+
+  const link = lines.findIndex((line) => /^\[Unreleased\]:\s+\S+/.test(line));
+  if (link === -1) fail("CHANGELOG.md has no '[Unreleased]: <url>' link");
+  const base = lines[link].match(/^\[Unreleased\]:\s+(https?:\/\/\S+?)\/(?:compare|releases)\//)?.[1];
+  if (!base) fail("CHANGELOG.md '[Unreleased]' link is not a compare/releases URL");
+
+  if (write) {
+    const date = new Date().toISOString().slice(0, 10);
+    lines.splice(start, 1, '## [Unreleased]', '', `## [${version}] - ${date}`);
+    const at = link + 2;
+    lines[at] = `[Unreleased]: ${base}/compare/v${version}...HEAD`;
+    lines.splice(
+      at + 1,
+      0,
+      lastTag
+        ? `[${version}]: ${base}/compare/${lastTag}...v${version}`
+        : `[${version}]: ${base}/releases/tag/v${version}`,
+    );
+    writeFileSync('CHANGELOG.md', lines.join('\n'), 'utf8');
+  }
+  return notes;
+}
+
 let lastTag = '';
 try {
   lastTag = git(['describe', '--tags', '--abbrev=0', '--match', 'v*']);
@@ -76,7 +123,7 @@ if (!lastTag) {
   bump = analyzeCommits(messages);
   if (bump === 'none') {
     console.log(`release: no release-worthy commits since ${lastTag}; skipping`);
-    writeOutputs({ skip: 'true', version: currentVersion, tag: '', commit: 'false' });
+    writeOutputs({ skip: 'true', version: currentVersion, tag: '', commit: 'false', notes_file: '' });
     process.exit(0);
   }
   const [maj] = currentVersion.split('.').map(Number);
@@ -88,9 +135,12 @@ if (!lastTag) {
 const tag = `v${nextVersion}`;
 if (git(['tag', '--list', tag])) {
   console.log(`release: tag ${tag} already exists; skipping`);
-  writeOutputs({ skip: 'true', version: nextVersion, tag, commit: 'false' });
+  writeOutputs({ skip: 'true', version: nextVersion, tag, commit: 'false', notes_file: '' });
   process.exit(0);
 }
+
+// Validate the changelog before writing anything; a missing entry fails the job.
+const notes = stampChangelog(nextVersion, lastTag, !dryRun);
 
 if (commit && !dryRun) {
   pkg.version = nextVersion;
@@ -101,6 +151,9 @@ if (commit && !dryRun) {
   writeFileSync('package-lock.json', `${JSON.stringify(lock, null, 2)}\n`, 'utf8');
 }
 
+const notesFile = join(process.env.RUNNER_TEMP || tmpdir(), 'release-notes.md');
+if (!dryRun) writeFileSync(notesFile, `${notes}\n`, 'utf8');
+
 console.log(
   `release: ${lastTag || '(no prior tag)'} -> ${tag} (${bump}${dryRun ? ', dry run' : ''})`
 );
@@ -109,13 +162,13 @@ writeOutputs({
   version: nextVersion,
   tag,
   commit: commit ? 'true' : 'false',
+  notes_file: notesFile,
 });
 
 function writeOutputs(values) {
-  if (process.env.GITHUB_OUTPUT) {
-    const lines = Object.entries(values)
-      .map(([k, v]) => `${k}=${v}`)
-      .join('\n');
-    appendFileSync(process.env.GITHUB_OUTPUT, `${lines}\n`, 'utf8');
-  }
+  if (!process.env.GITHUB_OUTPUT) return;
+  const lines = Object.entries(values)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+  appendFileSync(process.env.GITHUB_OUTPUT, `${lines}\n`, 'utf8');
 }

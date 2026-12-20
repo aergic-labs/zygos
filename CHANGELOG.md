@@ -1,13 +1,21 @@
 # Changelog
 
-## [0.10.2]
+## [Unreleased]
+
+## [0.10.3] - 2026-12-19
+
+### Changed
+
+- Dev dependency bumps: vite 8.3.5 to 8.4.4 and semver 7.8.5 to 7.8.6, clearing npm audit advisories.
+
+## [0.10.2] - 2026-12-15
 
 ### Fixed
 
 - On Linux, a bare `Host *` block in the system ssh config (stock on Ubuntu/Debian) made every name look like a configured host, so typing `user@host:port` in the connect prompt skipped literal parsing. Only a Host pattern other than `*` counts as a configured host now.
 - The test suite passes on Linux: no bash-only `exec -a` in the transport test, no Windows-only state dir assumption, no writable `/ext`, and the askpass socket test binds in a real temp dir under `sh`/dash.
 
-## [0.10.1]
+## [0.10.1] - 2026-12-15
 
 ### Added
 
@@ -35,7 +43,7 @@
 - First-run activation no longer aborts when `vscode.env.remoteAuthority` is unavailable before the argv.json patch.
 - Packaging runs the repo's vsce (npx pulled a deprecated one), busybox is pinned to 1.37.0-r32, and `npm audit` is clean.
 
-## [0.10.0]
+## [0.10.0] - 2026-11-30
 
 ### Added
 
@@ -46,13 +54,13 @@
 - The Go transport's tarball extraction now counts a leading `./` as a path component, matching GNU `tar --strip-components`. VSCodium REH tarballs (rooted at `./`) no longer extract flattened, which had left the server install broken and the connection failing.
 - Opening a folder over SSH before trusting it no longer toasts `No view is registered with id: zygos.hosts`, and the SSH Targets view registers when trust is granted instead of staying unbound until a reload.
 
-## [0.9.6]
+## [0.9.6] - 2026-11-20
 
 ### Changed
 
 - `appDirs` takes the app name, so artizo can share the module. No behavior change.
 
-## [0.9.5]
+## [0.9.5] - 2026-11-20
 
 ### Changed
 
@@ -64,13 +72,13 @@
 
 - The staged artizo sideload cleanup (`legacyArtizo`). Artizo retires its own sideload from the UI side now.
 
-## [0.9.4]
+## [0.9.4] - 2026-11-17
 
 ### Fixed
 
 - The Go transport failed to start after 0.9.3: the resolver still passed `--root /`, which the binary no longer defines, so it exited with status 2 before writing its meta file and every resolve timed out. The start command is now checked against the binary's own flag list in a unit test.
 
-## [0.9.3]
+## [0.9.3] - 2026-11-16
 
 ### Changed
 
@@ -86,19 +94,19 @@
 
 - `ExecServer.connectUnix` and transport op 13. Unused, and not part of the VS Code ExecServer API.
 
-## [0.9.2]
+## [0.9.2] - 2026-11-14
 
 ### Added
 
 - `ExecServer.connectUnix(path)` exposes the transport's unix-socket connect (op 13) to child resolvers.
 
-## [0.9.1]
+## [0.9.1] - 2026-11-12
 
 ### Fixed
 
 - The REH server no longer inherits a busybox-first PATH. Restores #5, which regressed in 0.8.0.
 
-## [0.9.0]
+## [0.9.0] - 2026-11-12
 
 ### Added
 
@@ -117,14 +125,14 @@
 - The legacy non-session ssh path: `SshConnection.fromDestination` per-flow, standalone transport per-flow, the `acquireLockAndProbeZombie`/`finalizeServerStart`/`removeServerMetadata`/`releaseResolveLock` bbExec fallbacks, the `startServer` non-session branch, the control-shell ready-file poll, the `gzip -dc | tar -xC` extract fallbacks in `install.ts`, and the `forwardProcess` exit-listener dead-guard.
 - `zygos.usePersistentSession` and `zygos.usePersistentConnection` are deprecated no-ops (kept in the schema so multi-version jumpers get a deprecation message instead of an unknown-setting silence).
 
-## [0.8.1]
+## [0.8.1] - 2026-11-08
 
 ### Fixed
 
 - `zygos.showServerLog` and `zygos.openTerminal` now wire `ConnectTimeout` and askpass (host-key/password/passphrase via the VS Code input box) the same way the persistent session does, instead of prompting in the terminal.
 - The askpass cache's master-key migration now persists the migrated format to SecretStorage. Previously it ran in memory only and re-migrated every restart, so the key-rotation clock (`zygos.sessionKeyRotationDays`) never started for migrated users.
 
-## [0.8.0]
+## [0.8.0] - 2026-11-06
 
 ### Changed
 
@@ -137,7 +145,7 @@
 
 - `scripts/askpass/askpass.sh` ships with the exec bit set (git index `100755`) so unix/WSL build hosts produce an executable askpass without a post-extract step.
 
-## [0.7.0]
+## [0.7.0] - 2026-11-01
 
 ### Added
 
@@ -154,13 +162,13 @@
 - Keywords, README, and fork display names updated for supported IDEs; README refactored into shared sections inherited by vendor extenders.
 - Go 1.26+ build requirement documented.
 
-## [0.6.1]
+## [0.6.1] - 2026-10-30
 
 ### Fixed
 
 - Bumped `qs` to 6.17.1 (transitive via `@vscode/vsce`, build-only) to clear a moderate DoS advisory.
 
-## [0.6.0]
+## [0.6.0] - 2026-10-26
 
 ### Fixed
 
@@ -181,13 +189,13 @@
 - Go transport self-generates its bearer token from `crypto/rand` instead of a `--token-file`; the token ships in `tunnel-meta.json`, dropping one `putFile` round-trip and the pre-listener window.
 - `killSharedTransport` reaps the pid from `tunnel-meta.json` and removes `tunnel-meta.json` + `tunnel.log` (the old `tunnel-pid`/`token`/`port` files the Go binary no longer writes); the stale-pid kill was a no-op since the meta-file consolidation.
 
-## [0.5.1]
+## [0.5.1] - 2026-10-14
 
 ### Fixed
 
 - SSH Targets tree view registered unconditionally on activation, fixing "No view is registered with id: zygos.hosts" on reload in an ssh-remote window. The view's `remoteName` already gates visibility; the provider registration is always safe.
 
-## [0.5.0]
+## [0.5.0] - 2026-10-12
 
 ### Added
 
@@ -200,39 +208,39 @@
 - SOCKS forward exit logs now include the ssh stderr tail, so a forward dying before remote setup shows why instead of just `code=255`. (#11)
 - Dev-dep advisories cleared via a `@vscode/vsce` 4.0.0 override and `npm audit fix`.
 
-## [0.4.10]
+## [0.4.10] - 2026-10-01
 
 ### Added
 
 - New `zygos.handshakeTimeout` setting (default 30s, was hardcoded 15s) for the full SSH handshake including 2FA. When askpass is active, the floor is 2min so password entry isn't rushed.
 - New `zygos.tcpTimeout` setting (default 15s, 0 = system default) for the TCP-only connection phase, passed as `-o ConnectTimeout=N`.
 
-## [0.4.9]
+## [0.4.9] - 2026-09-28
 
 ### Fixed
 
 - Forwarded ssh agent (`ForwardAgent yes`) keeps working after reconnects: each window's terminals use a stable `SSH_AUTH_SOCK` symlink, repointed on every connection.
 
-## [0.4.8]
+## [0.4.8] - 2026-09-22
 
 ### Fixed
 
 - Tree view now passes the ssh config alias (not the resolved host) to ssh, so `Host` block directives (`ProxyJump`, `User`, `IdentityFile`, `ControlMaster`) are honored. (#7)
 - `zygos.configFile` and `zygos.sshPath` are now honored by the resolver and the open-terminal / server-log commands; `~` is expanded in both.
 
-## [0.4.7]
+## [0.4.7] - 2026-09-19
 
 ### Fixed
 
 - All SSH exec commands now run under `sh -c` (or are simple single-binary commands), so non-POSIX shells like fish don't break the install flow or the exec server. (#7)
 
-## [0.4.6]
+## [0.4.6] - 2026-09-18
 
 ### Fixed
 
 - Probe output now anchors on a per-invocation nonce marker, so shell-init output can't corrupt the parsed fields and break busybox bootstrap. (#6)
 
-## [0.4.5]
+## [0.4.5] - 2026-09-17
 
 ### Fixed
 
@@ -240,13 +248,13 @@
 - Dev-dep advisories: `vitest`/`@vitest/mocker` (GHSA-82fw-gwwq-j7x9) and `js-yaml` (GHSA-2883-xcg3-v3hh) via vitest 4→5 bump and transitive update.
 - Fixes for various lint warnings from the dep updates.
 
-## [0.4.4]
+## [0.4.4] - 2026-09-04
 
 ### Fixed
 
 - High- and moderate-severity advisories in transitive dev deps (`fast-uri`, `qs`) via `npm audit fix`.
 
-## [0.4.3]
+## [0.4.3] - 2026-08-22
 
 ### Fixed
 
@@ -254,7 +262,7 @@
 - Auth file writes are now atomic (temp + mv) and non-fatal on read-only mounts.
 - Busybox bootstrap now runs before the `installPresent` early return. A host provisioned by another extension can have the server installed but no busybox, breaking downstream `bbExec` calls. (#3)
 
-## [0.4.2]
+## [0.4.2] - 2026-08-21
 
 ### Added
 
@@ -266,11 +274,11 @@
 
 - High-severity advisory in `nanoid` (transitive dep) via `npm audit fix`.
 
-## [0.4.1]
+## [0.4.1] - 2026-08-07
 
 - Fixed high-severity advisories in transitive dev deps (brace-expansion, fast-uri, js-yaml).
 
-## [0.4.0]
+## [0.4.0] - 2026-07-29
 
 ### Added
 
@@ -282,7 +290,7 @@
 - Improved resolve time with consolidated lifecycle SSH probes.
 - ESLint vendor override block replaces blanket ignore.
 
-## [0.3.0]
+## [0.3.0] - 2026-07-26
 
 ### Added
 
@@ -415,3 +423,38 @@
   `zygos.logLevel`, `zygos.askpass`, `zygos.askpassCacheTtl`,
   `zygos.defaultExtensions`, `zygos.httpProxy`, `zygos.httpsProxy`,
   `zygos.serverDownload`.
+
+[Unreleased]: https://github.com/aergic-labs/zygos/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/aergic-labs/zygos/compare/v0.10.2...v0.10.3
+[0.10.2]: https://github.com/aergic-labs/zygos/compare/v0.10.1...v0.10.2
+[0.10.1]: https://github.com/aergic-labs/zygos/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/aergic-labs/zygos/compare/v0.9.6...v0.10.0
+[0.9.6]: https://github.com/aergic-labs/zygos/compare/v0.9.5...v0.9.6
+[0.9.5]: https://github.com/aergic-labs/zygos/compare/v0.9.4...v0.9.5
+[0.9.4]: https://github.com/aergic-labs/zygos/compare/v0.9.3...v0.9.4
+[0.9.3]: https://github.com/aergic-labs/zygos/compare/v0.9.2...v0.9.3
+[0.9.2]: https://github.com/aergic-labs/zygos/compare/v0.9.1...v0.9.2
+[0.9.1]: https://github.com/aergic-labs/zygos/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/aergic-labs/zygos/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/aergic-labs/zygos/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/aergic-labs/zygos/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/aergic-labs/zygos/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/aergic-labs/zygos/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/aergic-labs/zygos/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/aergic-labs/zygos/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/aergic-labs/zygos/compare/v0.4.10...v0.5.0
+[0.4.10]: https://github.com/aergic-labs/zygos/compare/v0.4.9...v0.4.10
+[0.4.9]: https://github.com/aergic-labs/zygos/compare/v0.4.8...v0.4.9
+[0.4.8]: https://github.com/aergic-labs/zygos/compare/v0.4.7...v0.4.8
+[0.4.7]: https://github.com/aergic-labs/zygos/compare/v0.4.6...v0.4.7
+[0.4.6]: https://github.com/aergic-labs/zygos/compare/v0.4.5...v0.4.6
+[0.4.5]: https://github.com/aergic-labs/zygos/compare/v0.4.4...v0.4.5
+[0.4.4]: https://github.com/aergic-labs/zygos/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/aergic-labs/zygos/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/aergic-labs/zygos/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/aergic-labs/zygos/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/aergic-labs/zygos/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/aergic-labs/zygos/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/aergic-labs/zygos/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/aergic-labs/zygos/compare/v0.0.1...v0.1.0
+[0.0.1]: https://github.com/aergic-labs/zygos/releases/tag/v0.0.1
