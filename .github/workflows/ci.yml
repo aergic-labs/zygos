@@ -30,5 +30,4 @@ jobs:
           go-version-file: go/tunnel/go.mod
           cache-dependency-path: go/tunnel/go.sum
       - run: npm ci
-      - run: make check
-      - run: make build
+      - run: make check build
