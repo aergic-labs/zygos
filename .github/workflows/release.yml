@@ -37,7 +37,7 @@ jobs:
         run: |
           git config user.name aergic-dev
           git config user.email contact@aergic.com
-          git add package.json package-lock.json
+          git add package.json package-lock.json CHANGELOG.md
           git commit -m "chore(release): v${{ steps.version.outputs.version }} [skip ci]"
           git push origin HEAD:main
       - name: Build VSIXs
@@ -53,9 +53,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          NOTES_FILE: ${{ steps.version.outputs.notes_file }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists"
           else
-            gh release create "$TAG" zygos-*.vsix --title "zygos $TAG" --generate-notes --target "$(git rev-parse HEAD)"
+            gh release create "$TAG" zygos-*.vsix --title "zygos $TAG" --notes-file "$NOTES_FILE" --target "$(git rev-parse HEAD)"
           fi

@@ -91,10 +91,19 @@ Trunk-based, PRs required. Branch from `main` for anything behavior-affecting.
 - Push a feature branch: `ci` runs check + build on Ubuntu, Node 22.20 and 24.
 - Open a PR to `main`: `pr` adds VSIX packaging (kiro + vscodium) and macOS check.
   Squash-merge titles must be conventional commits.
+- Changelog is hand-written. Add your line under `## [Unreleased]` in `CHANGELOG.md`
+  (`### Added` / `### Changed` / `### Fixed`). One section only — it accumulates
+  between releases.
 - Merge to `main`: `release` bumps from conventional commits since the last `v*`
-  tag (`feat` minor, `fix`/`perf` patch, `BREAKING` major, pre-1.0 minor), pushes
-  `chore(release): vX.Y.Z [skip ci]`, builds both VSIXs, and creates the GitHub Release.
-- No direct pushes to `main` except emergency workflow fixes; no force-pushes.
+  tag (`feat` minor, `fix`/`perf` patch, `BREAKING` major, pre-1.0 minor). No bump
+  (`ci:`, `chore:`, `docs:`, `test:`) → nothing publishes, Unreleased just grows.
+  With a bump it stamps `## [X.Y.Z] - date`, adds a fresh `## [Unreleased]`, pushes
+  `chore(release): vX.Y.Z [skip ci]`, builds both VSIXs, publishes to Open VSX via
+  trusted publishing (OIDC), and uses the stamped section as the GitHub Release notes.
+  A `feat`/`fix` with no Unreleased entry fails the job.
+- Never hand-edit the version in `package.json`/`package-lock.json`, or add a version
+  heading — the release job owns both.
+- `main` is protected: no direct pushes, no force-pushes.
 - A local GitHub admin token env var is available for API reads; never use in CI.
 
 ## Rules
