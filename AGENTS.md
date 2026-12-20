@@ -67,7 +67,7 @@ verify first.
 | Build bundle + tunnel | `make build` | typecheck + busybox + Go tunnel + esbuild |
 | Build single VSIX | `make package-kiro` | Full build + package for kiro |
 | Build both VSIXs | `make package` | kiro + vscodium |
-| Release | `make release VERSION=x.y.z` | bump, check, package, tag |
+| Manual release | `make release-manual` | emergency only; CI cuts releases normally |
 
 ## Pipeline (what to run, and when)
 

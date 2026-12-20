@@ -11,10 +11,10 @@
 #   make test         - run vitest
 #   make typecheck    - tsc --noEmit
 #   make go-vet       - go vet on the Go transport source
-#   make release VERSION=x.y.z - bump version, check, package, tag
+#   make release-manual - emergency: stamp, check, package, commit, tag
 #   make clean        - remove dist/ and VSIX files
 #   make distclean    - also remove downloaded busybox binaries
-#   make publish      - package + publish both VSIXs to OpenVSX
+#   make publish-manual - package + publish both VSIXs to OpenVSX
 
 NODE ?= node
 NPX ?= npx
@@ -22,7 +22,7 @@ VERSION := $(shell npm pkg get version | tr -d '"')
 
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: build package package-kiro package-vscodium check lint test typecheck release clean distclean busybox tunnel vscodium-versions publish go-vet
+.PHONY: build package package-kiro package-vscodium check lint test typecheck release-manual clean distclean busybox tunnel vscodium-versions publish-manual go-vet
 
 # Always re-download + verify so SHA256 checks run on every build.
 busybox:
@@ -59,7 +59,7 @@ package-vscodium: build
 
 package: package-kiro package-vscodium
 
-publish: package
+publish-manual: package
 	$(NPX) ovsx publish zygos-kiro-$(VERSION).vsix --pat $$OVSX_PAT
 	$(NPX) ovsx publish zygos-vscodium-$(VERSION).vsix --pat $$OVSX_PAT
 
@@ -75,17 +75,17 @@ lint: go-vet
 
 check: lint test
 
-release:
-	@test -n "$(VERSION)" || (echo "Usage: make release VERSION=x.y.z" && exit 1)
-	@echo "=== Releasing version $(VERSION) ==="
-	npm version $(VERSION) --no-git-tag-version
+# Emergency only: CI (.github/workflows/release.yml) cuts releases from
+# conventional commits plus the changelog. Same script, run by hand.
+release-manual:
+	@echo "=== Manual release (emergency path) ==="
+	node scripts/release.mjs
 	$(MAKE) check
 	$(MAKE) package
-	git add package.json package-lock.json
-	git commit -m "Release $(VERSION)"
-	git tag "v$(VERSION)"
-	@echo "=== Release $(VERSION) ready ==="
-	@echo "Next: git push --follow-tags, then make publish"
+	git add package.json package-lock.json CHANGELOG.md
+	git commit -m "chore(release): v$$(node -p "require('./package.json').version") [skip ci]"
+	git tag "v$$(node -p "require('./package.json').version")"
+	@echo "Next: git push --follow-tags, then make publish-manual"
 
 typecheck:
 	$(NPX) tsc --noEmit
