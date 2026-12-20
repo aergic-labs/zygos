@@ -1,0 +1,35 @@
+name: main-guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  main-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          subject=$(printf '%s\n' "$MESSAGE" | head -n1)
+          case "$subject" in
+            "chore(release): "*)
+              echo "release commit, allowed: $subject"
+              exit 0
+              ;;
+          esac
+          pulls=$(gh api "/repos/$REPO/commits/$SHA/pulls" --jq 'length')
+          if [ "$pulls" -eq 0 ]; then
+            echo "::error::$SHA landed on main without a pull request: $subject"
+            exit 1
+          fi
+          echo "merged via PR: $subject"
