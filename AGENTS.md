@@ -91,9 +91,10 @@ Trunk-based, PRs required. Branch from `main` for anything behavior-affecting.
 - Push a feature branch: `ci` runs check + build on Ubuntu, Node 22.20 and 24.
 - Open a PR to `main`: `pr` adds VSIX packaging (kiro + vscodium). Squash-merge titles
   must be conventional commits.
-- Changelog is hand-written. Add your line under `## [Unreleased]` in `CHANGELOG.md`
-  (`### Added` / `### Changed` / `### Fixed`). One section only — it accumulates
-  between releases.
+- Changelog is hand-written. Start a `## [Unreleased]` section at the top of
+  `CHANGELOG.md` and add your lines (`### Added` / `### Changed` / `### Fixed`).
+  One section only — it accumulates between releases; the release job stamps it
+  with the version and date and removes it.
 - Merge to `main`: `release` bumps from conventional commits since the last `v*`
   tag (`feat` minor, `fix`/`perf` patch, `BREAKING` major, pre-1.0 minor). No bump
   (`ci:`, `chore:`, `docs:`, `test:`) → nothing publishes, Unreleased just grows.

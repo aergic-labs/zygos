@@ -82,8 +82,8 @@ function stampChangelog(version, lastTag, write) {
 
   if (write) {
     const date = new Date().toISOString().slice(0, 10);
-    lines.splice(start, 1, '## [Unreleased]', '', `## [${version}] - ${date}`);
-    const at = link + 2;
+    lines.splice(start, 1, `## [${version}] - ${date}`);
+    const at = link;
     lines[at] = `[Unreleased]: ${base}/compare/v${version}...HEAD`;
     lines.splice(
       at + 1,
