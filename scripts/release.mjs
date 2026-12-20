@@ -67,18 +67,31 @@ function stampChangelog(version, lastTag, write) {
     if (line.startsWith('## ')) heads.push(i);
   });
   const open = heads.filter((i) => lines[i].trim() === '## [Unreleased]');
-  if (open.length !== 1) {
-    fail(`CHANGELOG.md needs exactly one '## [Unreleased]' heading, found ${open.length}`);
+  if (open.length === 0) {
+    fail(
+      "CHANGELOG.md has no '## [Unreleased]' section. Add one at the top with a line describing this change (see AGENTS.md).",
+    );
+  }
+  if (open.length > 1) {
+    fail(`CHANGELOG.md has ${open.length} '## [Unreleased]' sections; keep one.`);
   }
   const start = open[0];
   const end = heads.find((i) => i > start) ?? lines.length;
   const notes = lines.slice(start + 1, end).join('\n').trim();
-  if (!notes) fail("CHANGELOG.md has no entries under '## [Unreleased]'");
+  if (!notes) {
+    fail(
+      "'## [Unreleased]' in CHANGELOG.md is empty. Add a line under '### Added', '### Changed', or '### Fixed' (see AGENTS.md).",
+    );
+  }
 
   const link = lines.findIndex((line) => /^\[Unreleased\]:\s+\S+/.test(line));
-  if (link === -1) fail("CHANGELOG.md has no '[Unreleased]: <url>' link");
+  if (link === -1) {
+    fail("CHANGELOG.md has no '[Unreleased]: <url>' footer link; the release step needs it to point at the new tag.");
+  }
   const base = lines[link].match(/^\[Unreleased\]:\s+(https?:\/\/\S+?)\/(?:compare|releases)\//)?.[1];
-  if (!base) fail("CHANGELOG.md '[Unreleased]' link is not a compare/releases URL");
+  if (!base) {
+    fail("CHANGELOG.md '[Unreleased]' footer link must be a compare or releases URL.");
+  }
 
   if (write) {
     const date = new Date().toISOString().slice(0, 10);
