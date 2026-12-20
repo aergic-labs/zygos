@@ -29,5 +29,9 @@ jobs:
         with:
           go-version-file: go/tunnel/go.mod
           cache: false
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('go/tunnel/**') }}
       - run: npm ci
       - run: make check build
