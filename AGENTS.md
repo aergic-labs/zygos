@@ -89,8 +89,8 @@ Before committing (or when asked to validate fully):
 Trunk-based, PRs required. Branch from `main` for anything behavior-affecting.
 
 - Push a feature branch: `ci` runs check + build on Ubuntu, Node 22.20 and 24.
-- Open a PR to `main`: `pr` adds VSIX packaging (kiro + vscodium) and macOS check.
-  Squash-merge titles must be conventional commits.
+- Open a PR to `main`: `pr` adds VSIX packaging (kiro + vscodium). Squash-merge titles
+  must be conventional commits.
 - Changelog is hand-written. Add your line under `## [Unreleased]` in `CHANGELOG.md`
   (`### Added` / `### Changed` / `### Fixed`). One section only — it accumulates
   between releases.
