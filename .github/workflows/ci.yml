@@ -30,4 +30,4 @@ jobs:
           go-version-file: go/tunnel/go.mod
           cache: false
       - run: npm ci
-      - run: make check build
+      - run: make -j3 check build
