@@ -28,6 +28,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go/tunnel/go.mod
-          cache-dependency-path: go/tunnel/go.sum
+          cache: false
       - run: npm ci
       - run: make check build
