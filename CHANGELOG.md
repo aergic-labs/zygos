@@ -2,11 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Releases come from `CHANGELOG.md`: the release job bumps the version, stamps the section with the version and date, and uses it as the GitHub release notes.
+- `main` blocks force-pushes and deletions. Direct pushes fail the `main-guard` check.
+- GitHub Actions bumped to current majors: checkout v7, setup-node v7, setup-go v7, upload-artifact v7.
+- CI runs the check matrix once per push instead of twice, packages in parallel with the checks, and no longer caches a missing `go.sum`.
+- `make release-manual` / `make publish-manual` are the emergency release path.
+
 ## [0.10.3] - 2026-12-19
 
 ### Changed
 
 - Dev dependency bumps: vite 8.3.5 to 8.4.4 and semver 7.8.5 to 7.8.6, clearing npm audit advisories.
+- CI: feature-branch and PR checks; releases publish to Open VSX with trusted publishing.
 
 ## [0.10.2] - 2026-12-15
 
