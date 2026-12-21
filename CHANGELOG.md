@@ -9,6 +9,7 @@
 - GitHub Actions bumped to current majors: checkout v7, setup-node v7, setup-go v7, upload-artifact v7.
 - CI runs the check matrix once per push instead of twice, packages in parallel with the checks, and no longer caches a missing `go.sum`.
 - `make release-manual` / `make publish-manual` are the emergency release path.
+- CI runs `npm audit --audit-level=high` and fails the run on a high or critical advisory.
 
 ## [0.10.3] - 2026-12-19
 
