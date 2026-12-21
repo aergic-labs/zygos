@@ -11,6 +11,10 @@
 - `make release-manual` / `make publish-manual` are the emergency release path.
 - CI runs `npm audit --audit-level=high` and fails the run on a high or critical advisory.
 
+### Fixed
+
+- The ssh session no longer exits out from under live work: the idle timer was 18s, shorter than a stalled extension host, so a blocked event loop killed the session along with every in-flight exec and tunnel stream. The window is 120s now, and any authenticated request refreshes it, not just the keepalive.
+
 ## [0.10.3] - 2026-12-19
 
 ### Changed
