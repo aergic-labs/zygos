@@ -349,6 +349,10 @@ export async function handleRequest(
   const path = url.pathname;
 
   try {
+    // Authenticated traffic is liveness: refresh the idle deadline for every
+    // route, not just the keepalive. Otherwise a long exec or put-file can
+    // outlive the timer and get reaped while the client is still waiting.
+    resetShutdownTimer(state);
     if (path === "/status") {
       handleStatus(state, res);
     } else if (path === "/exec") {
@@ -357,20 +361,15 @@ export async function handleRequest(
       await handlePutFile(state, req, res);
     } else if (path === "/attach") {
       state.refcount++;
-      resetShutdownTimer(state);
       log(`[ssh-session] attached (refcount=${state.refcount})`);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, socksPort: state.socksPort }));
     } else if (path === "/detach") {
       if (state.refcount > 0) state.refcount--;
       log(`[ssh-session] detached (refcount=${state.refcount})`);
-      if (state.refcount === 0) {
-        resetShutdownTimer(state);
-      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
     } else if (path === "/delay-shutdown") {
-      resetShutdownTimer(state);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
     } else if (path === "/shutdown") {

@@ -636,6 +636,42 @@ describe("ssh session server: resetShutdownTimer", () => {
     expect(state.shutdownTimer).toBeDefined();
     clearTimeout(state.shutdownTimer!);
   });
+
+  it("an authenticated request pushes the deadline out", async () => {
+    let called = false;
+    const config: SshSessionServerConfig = {
+      ...makeConfig(path.join(tmpDir, "p.json")),
+      shutdownTimeoutMs: 100,
+    };
+    const state = createServerState(config, TOKEN, undefined, () => { called = true; });
+    resetShutdownTimer(state);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const { res } = mockResponse();
+    await handleRequest(state, mockRequest("GET", "/status", undefined), res);
+    // 130ms in: past the first deadline, before the refreshed one.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(called).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(called).toBe(true);
+  });
+
+  it("an unauthenticated request does not", async () => {
+    let called = false;
+    const config: SshSessionServerConfig = {
+      ...makeConfig(path.join(tmpDir, "p.json")),
+      shutdownTimeoutMs: 100,
+    };
+    const state = createServerState(config, TOKEN, undefined, () => { called = true; });
+    resetShutdownTimer(state);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const { res, status } = mockResponse();
+    const req = mockRequest("GET", "/status", undefined);
+    (req as any).headers = {};
+    await handleRequest(state, req, res);
+    expect(status.value).toBe(401);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(called).toBe(true);
+  });
 });
 
 describe("ssh session server: /shutdown route", () => {

@@ -33,7 +33,15 @@ import type {
   StatusResponse,
 } from "./protocol";
 
-const SHUTDOWN_TIMEOUT_MS = 18_000;
+/**
+ * Idle timeout for the local server. The keepalive comes from the client's
+ * event loop, so a stalled extension host (sync work on a large tarball, GC
+ * pause, machine sleep) looks exactly like a dead client. A short window turns
+ * any such stall into a killed ssh session, and every in-flight exec and
+ * tunnel stream dies with it. Reaping an abandoned server is not urgent, so
+ * keep this well above any plausible client stall.
+ */
+const SHUTDOWN_TIMEOUT_MS = 120_000;
 const KEEPALIVE_INTERVAL_MS = 6_000;
 
 export interface SshSessionClientOptions {
