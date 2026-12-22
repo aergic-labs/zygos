@@ -413,17 +413,16 @@ async function runTestDownloadUrl(logger: Logger): Promise<void> {
   }
 
   logger.info(`[testDownloadUrl] HEAD ${url}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
   try {
     // 15s timeout; a server that accepts the connection but never
     // responds would otherwise hang forever.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
     const res = await fetch(url, {
       method: "HEAD",
       redirect: "follow",
       signal: controller.signal,
     });
-    clearTimeout(timer);
     if (res.ok) {
       const len = res.headers.get("content-length");
       const mb = len
@@ -440,5 +439,7 @@ async function runTestDownloadUrl(logger: Logger): Promise<void> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     void vscode.window.showErrorMessage(`Unreachable: ${msg}\nURL: ${url}`);
+  } finally {
+    clearTimeout(timer);
   }
 }

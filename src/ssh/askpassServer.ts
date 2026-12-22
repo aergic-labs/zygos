@@ -45,7 +45,7 @@ export class AskpassServer {
   private server: net.Server | undefined;
   private socketPath = "";
   private stopping = false;
-  private readonly pending = new Map<net.Socket, { buffer: string }>();
+  private readonly pending = new Map<net.Socket, { buffer: string; handled: boolean }>();
   /** Prompts for host passwords (non-key) handled this session.
    * Used to evict bad passwords on resolve failure. */
   private readonly hostPrompts = new Set<string>();
@@ -79,8 +79,12 @@ export class AskpassServer {
       this.logger.error(`[askpass] server error: ${err.message}`);
     });
     await new Promise<void>((resolve, reject) => {
-      server.listen(this.socketPath, () => resolve());
-      server.once("error", reject);
+      const onErr = (err: Error) => reject(err);
+      server.once("error", onErr);
+      server.listen(this.socketPath, () => {
+        server.off("error", onErr);
+        resolve();
+      });
     });
     // Restrict the socket to the current user (Unix). Named pipes on Windows
     // are namespaced separately; the unguessable name + token guard those.
@@ -148,14 +152,22 @@ export class AskpassServer {
 
   private handleConnection(socket: net.Socket): void {
     if (this.stopping) { socket.destroy(); return; }
-    this.pending.set(socket, { buffer: "" });
+    const MAX_REQUEST_BYTES = 64 * 1024;
+    this.pending.set(socket, { buffer: "", handled: false });
 
     socket.on("data", (data: Buffer) => {
       const state = this.pending.get(socket);
-      if (!state) return;
+      if (!state || state.handled) return;
       state.buffer += data.toString("utf-8");
-      if (state.buffer.includes("\n")) {
-        this.handleRequest(socket, state.buffer);
+      if (state.buffer.length > MAX_REQUEST_BYTES) {
+        state.handled = true;
+        this.respond(socket, { error: "request too large" });
+        return;
+      }
+      const nl = state.buffer.indexOf("\n");
+      if (nl !== -1) {
+        state.handled = true;
+        void this.handleRequest(socket, state.buffer.slice(0, nl));
       }
     });
 

@@ -121,6 +121,7 @@ export class TransportClient {
   private heartbeat: NodeJS.Timeout | undefined;
   private consecutiveFailures = 0;
   private unreachableReported = false;
+  private disposed = false;
 
   constructor(private readonly opts: TransportClientOptions) {
     this.startHeartbeat();
@@ -128,6 +129,7 @@ export class TransportClient {
 
   /** Stop the heartbeat. Call on teardown. */
   dispose(): void {
+    this.disposed = true;
     if (this.heartbeat) {
       clearInterval(this.heartbeat);
       this.heartbeat = undefined;
@@ -141,10 +143,12 @@ export class TransportClient {
     const tick = (): void => {
       this.health()
         .then(() => {
+          if (this.disposed) return;
           this.consecutiveFailures = 0;
           this.unreachableReported = false;
         })
         .catch(() => {
+          if (this.disposed) return;
           this.consecutiveFailures++;
           if (
             this.consecutiveFailures >= 3 &&
@@ -317,22 +321,31 @@ export class TransportClient {
     onProgress?: (sent: number, total: number) => void,
   ): Promise<void> {
     const sock = await this.connect();
+    let writeErr: Error | undefined;
+    const onWriteErr = (err: Error) => {
+      writeErr = err;
+    };
+    sock.on("error", onWriteErr);
     try {
       this.writeHeader(sock, OP.PUT, { path, mode });
       const CHUNK = 1 << 20;
       for (let off = 0; off < content.length; off += CHUNK) {
+        if (writeErr) throw writeErr;
         const chunk = content.subarray(off, off + CHUNK);
         if (!sock.write(chunk)) {
-          await new Promise<void>((resolve) => sock.once("drain", resolve));
+          await waitForDrain(sock);
         }
         onProgress?.(Math.min(off + CHUNK, content.length), content.length);
       }
+      if (writeErr) throw writeErr;
       sock.end();
+      sock.off("error", onWriteErr);
       const { status } = await readResponse(sock);
       if (status !== ST.OK) {
         throw new TransportError(status, `putFile ${path} failed: ${status}`);
       }
     } finally {
+      sock.off("error", onWriteErr);
       sock.destroy();
     }
   }
@@ -348,22 +361,31 @@ export class TransportClient {
     onProgress?: (sent: number, total: number) => void,
   ): Promise<void> {
     const sock = await this.connect();
+    let writeErr: Error | undefined;
+    const onWriteErr = (err: Error) => {
+      writeErr = err;
+    };
+    sock.on("error", onWriteErr);
     try {
       this.writeHeader(sock, OP.EXTRACT, { dest, stripComponents });
       const CHUNK = 1 << 20;
       for (let off = 0; off < content.length; off += CHUNK) {
+        if (writeErr) throw writeErr;
         const chunk = content.subarray(off, off + CHUNK);
         if (!sock.write(chunk)) {
-          await new Promise<void>((resolve) => sock.once("drain", resolve));
+          await waitForDrain(sock);
         }
         onProgress?.(Math.min(off + CHUNK, content.length), content.length);
       }
+      if (writeErr) throw writeErr;
       sock.end();
+      sock.off("error", onWriteErr);
       const { status } = await readResponse(sock);
       if (status !== ST.OK) {
         throw new TransportError(status, `extract to ${dest} failed: ${status}`);
       }
     } finally {
+      sock.off("error", onWriteErr);
       sock.destroy();
     }
   }
@@ -418,15 +440,15 @@ export class TransportClient {
     }
     const sink = bufferedSink();
     if (rest.length) sink.emit(rest);
-    const onEnd = new Promise<void>((resolve) => {
+    const onEnd = new Promise<void>((resolve, reject) => {
       sock.on("data", sink.emit);
       sock.on("end", () => {
         sock.destroy();
         resolve();
       });
-      sock.on("error", () => {
+      sock.on("error", (err) => {
         sock.destroy();
-        resolve();
+        reject(err);
       });
     });
     return {
@@ -517,6 +539,32 @@ export function bufferedSink(): {
   };
 }
 
+/** Wait for socket backpressure to drain, rejecting on error or close. */
+function waitForDrain(sock: net.Socket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      sock.off("drain", onDrain);
+      sock.off("error", onError);
+      sock.off("close", onClose);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error("connection closed during write"));
+    };
+    sock.once("drain", onDrain);
+    sock.once("error", onError);
+    sock.once("close", onClose);
+  });
+}
+
 /** Read a 5-byte response header, then the inline body. Returns any
  *  trailing bytes (`rest`) so streaming callers don't lose them. */
 function readResponse(
@@ -527,6 +575,11 @@ function readResponse(
     let need = 5;
     let status = 0;
     let settled = false;
+    const cleanup = () => {
+      sock.off("data", onData);
+      sock.off("error", onError);
+      sock.off("close", onClose);
+    };
     const onData = (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
       if (buf.length >= 5 && need === 5) {
@@ -535,7 +588,7 @@ function readResponse(
       }
       if (buf.length >= need) {
         settled = true;
-        sock.off("data", onData);
+        cleanup();
         resolve({
           status,
           body: buf.subarray(5, need),
@@ -543,13 +596,21 @@ function readResponse(
         });
       }
     };
+    const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onClose = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("connection closed before response"));
+    };
     sock.on("data", onData);
-    sock.on("error", (err) => {
-      if (!settled) reject(err);
-    });
-    sock.on("close", () => {
-      if (!settled) reject(new Error("connection closed before response"));
-    });
+    sock.on("error", onError);
+    sock.on("close", onClose);
   });
 }
 

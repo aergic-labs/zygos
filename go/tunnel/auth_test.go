@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -92,3 +94,44 @@ func TestHandleConnGoodTokenTouchesIdleTimer(t *testing.T) {
 		t.Fatal("an authenticated connection did not touch the idle timer")
 	}
 }
+
+func TestHandleConnRejectsOversizedArgLen(t *testing.T) {
+	tok := useTestBearer(t)
+
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		handleConn(server)
+		close(done)
+	}()
+
+	req := make([]byte, tokenLen+6)
+	copy(req, tok)
+	req[tokenLen] = opHealth
+	binary.BigEndian.PutUint32(req[tokenLen+2:], maxArgLen+1)
+	if _, err := client.Write(req); err != nil {
+		t.Fatal(err)
+	}
+	resp := make([]byte, 5)
+	if _, err := io.ReadFull(client, resp); err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	_ = client.Close()
+	<-done
+
+	if resp[0] != stBadReq {
+		t.Fatalf("got status %d, want stBadReq (%d)", resp[0], stBadReq)
+	}
+	if activeOps.Load() != 0 {
+		t.Fatalf("activeOps leaked: %d", activeOps.Load())
+	}
+}
+
+func TestWriteMetaFileErrorOnMissingDir(t *testing.T) {
+	tok := useTestBearer(t)
+	badPath := filepath.Join(t.TempDir(), "nonexistent", "meta.json")
+	if err := writeMetaFile(badPath, 1234, 42, tok); err == nil {
+		t.Fatal("expected error writing meta file into missing directory")
+	}
+}
+

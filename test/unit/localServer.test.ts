@@ -672,6 +672,34 @@ describe("ssh session server: resetShutdownTimer", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(called).toBe(true);
   });
+
+  it("uses attachedTimeoutMs while attached and drops back to shutdownTimeoutMs on detach", async () => {
+    let called = false;
+    const config: SshSessionServerConfig = {
+      ...makeConfig(path.join(tmpDir, "p.json")),
+      shutdownTimeoutMs: 50,
+      attachedTimeoutMs: 250,
+    };
+    const state = createServerState(config, TOKEN, undefined, () => { called = true; });
+    resetShutdownTimer(state);
+
+    // Attach: timer switches to attachedTimeoutMs (250ms).
+    const { res: resAttach } = mockResponse();
+    await handleRequest(state, mockRequest("POST", "/attach", undefined), resAttach);
+    expect(state.refcount).toBe(1);
+
+    // Past the 50ms detached window, still alive because attached.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(called).toBe(false);
+
+    // Detach back to 0: timer switches down to shutdownTimeoutMs (50ms).
+    const { res: resDetach } = mockResponse();
+    await handleRequest(state, mockRequest("POST", "/detach", undefined), resDetach);
+    expect(state.refcount).toBe(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(called).toBe(true);
+  });
 });
 
 describe("ssh session server: /shutdown route", () => {
