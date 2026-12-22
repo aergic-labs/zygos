@@ -4,14 +4,15 @@
 
 ### Changed
 
-- Split the ssh session local server timer into a short detached grace period (18s when `refcount === 0`, so closed windows release the ssh process promptly) and a longer attached watchdog (120s while `refcount > 0`, so event-loop stalls do not kill active sessions).
+- SSH session timer now uses an 18s grace period once all windows detach, while keeping the 120s watchdog while a window is attached.
 
 ### Fixed
 
-- Go tunnel daemon: cap request arg length at 16 MB, guard idle timeout with an active-op counter so long ops are not killed mid-flight, kill spawned process groups when the client socket drops, and fail startup if writing `tunnel-meta.json` fails.
-- Transport client: reject `putFile`/`extract` immediately on socket error or close during backpressure drain, reject `openGetFile` `onEnd` on mid-stream socket error, remove `readResponse` listeners on settle, and suppress `onUnreachable` after `dispose()`.
-- Local server, SOCKS5, and askpass: exit cleanly on `SIGTERM`, reject `doRunShellCommand` when `ssh` exits early, fail `socks5Connect` immediately on early proxy close, preserve coalesced leftover byte order via `pause()`/`unshift()`, harden `parseIPv4`, and bound/dedup askpass requests.
-- ExecServer and resolver: `shellQuote` spawned command paths, validate integer PIDs in `kill()`, avoid unhandled rejections on transport stream `onEnd`, reject `tcpConnect` `done` on close errors, read `transportClient` via live getter across in-place restarts, close leaked `conn`/`transportClient` on `createTransport` failure, leave shared remote `zygos-tunnel` running when one window disposes, and clear `runTestDownloadUrl` timeout in `finally`.
+- Closing one window no longer kills a shared remote `zygos-tunnel` out from under other windows.
+- Long tunnel ops no longer trip the idle timeout, dropped client sockets clean up their spawned process groups, and huge tunnel request args are rejected instead of eating memory.
+- File transfers, SOCKS5 connects, and remote shell commands now fail promptly when the socket or proxy drops mid-flight instead of hanging.
+- Re-used SOCKS5 and askpass connections no longer lose or reorder coalesced bytes or pile up duplicate prompts.
+- Spawning and killing remote commands now quotes paths and validates PIDs, and failed transport setup cleans up leaked connections.
 
 ## [0.10.4] - 2026-12-21
 
