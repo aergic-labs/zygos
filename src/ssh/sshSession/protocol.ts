@@ -25,8 +25,11 @@ export interface SshSessionServerConfig {
   dataFilePath: string;
   /** Where to write a persistent log (survives detach). Empty = no file log. */
   logFilePath: string;
-  /** Shutdown timer in ms. Starts when refcount hits 0. */
+  /** Grace period in ms when no windows are attached (refcount === 0). */
   shutdownTimeoutMs: number;
+  /** Dead-client watchdog in ms while windows are attached (refcount > 0).
+   *  Falls back to shutdownTimeoutMs when omitted. */
+  attachedTimeoutMs?: number;
   /** Keepalive ping interval in ms. */
   keepaliveIntervalMs: number;
   /** Max wait (ms) for the ssh ready handshake. When askpass is active

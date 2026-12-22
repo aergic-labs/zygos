@@ -36,6 +36,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -80,6 +81,9 @@ const (
 // hex-encoded (2*tokenLen chars).
 const tokenLen = 32
 
+// maxArgLen caps per-request JSON arg allocations.
+const maxArgLen = 16 << 20
+
 var (
 	port     = flag.Int("port", 0, "listen port (0 = pick free)")
 	metaFile = flag.String("meta-file", "", "write port/pid/token JSON here (atomic)")
@@ -88,9 +92,10 @@ var (
 )
 
 var (
-	bearer  []byte
-	lastAct time.Time
-	actMu   sync.Mutex
+	bearer    []byte
+	lastAct   time.Time
+	actMu     sync.Mutex
+	activeOps atomic.Int64
 )
 
 func main() {
@@ -121,7 +126,9 @@ func main() {
 	}
 	actual := ln.Addr().(*net.TCPAddr).Port
 	if *metaFile != "" {
-		writeMetaFile(*metaFile, actual, os.Getpid(), bearer)
+		if err := writeMetaFile(*metaFile, actual, os.Getpid(), bearer); err != nil {
+			fatal("meta-file: %v", err)
+		}
 	}
 
 	lastAct = time.Now()
@@ -163,6 +170,11 @@ func handleConn(conn net.Conn) {
 		return
 	}
 	touch()
+	activeOps.Add(1)
+	defer func() {
+		touch()
+		activeOps.Add(-1)
+	}()
 	// Authenticated: long-running ops must not be cut by the handshake
 	// deadline.
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
@@ -170,6 +182,10 @@ func handleConn(conn net.Conn) {
 	}
 	op := hdr[0]
 	argLen := binary.BigEndian.Uint32(hdr[2:6])
+	if argLen > maxArgLen {
+		_ = writeResp(conn, stBadReq, nil)
+		return
+	}
 	args := make([]byte, argLen)
 	if _, err := io.ReadFull(conn, args); err != nil {
 		return
@@ -317,14 +333,29 @@ func doSpawn(conn net.Conn, args []byte) {
 	}
 
 	var wmu sync.Mutex
-	frame := func(tag byte, data []byte) {
+	var writeFailed atomic.Bool
+	frame := func(tag byte, data []byte) bool {
 		wmu.Lock()
 		defer wmu.Unlock()
+		if writeFailed.Load() {
+			return false
+		}
 		h := make([]byte, 5)
 		h[0] = tag
 		binary.BigEndian.PutUint32(h[1:5], uint32(len(data)))
-		_, _ = conn.Write(h)
-		_, _ = conn.Write(data)
+		if _, err := conn.Write(h); err != nil {
+			writeFailed.Store(true)
+			_ = killProcessGroup(cmd.Process.Pid)
+			return false
+		}
+		if len(data) > 0 {
+			if _, err := conn.Write(data); err != nil {
+				writeFailed.Store(true)
+				_ = killProcessGroup(cmd.Process.Pid)
+				return false
+			}
+		}
+		return true
 	}
 
 	// stdin: connection -> process, until the client half-closes.
@@ -340,8 +371,8 @@ func doSpawn(conn net.Conn, args []byte) {
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := r.Read(buf)
-			if n > 0 {
-				frame(tag, buf[:n])
+			if n > 0 && !frame(tag, buf[:n]) {
+				return
 			}
 			if err != nil {
 				return
@@ -353,9 +384,11 @@ func doSpawn(conn net.Conn, args []byte) {
 	wg.Wait()
 
 	code := exitCode(cmd.Wait())
-	ec := make([]byte, 4)
-	binary.BigEndian.PutUint32(ec, uint32(code))
-	frame(streamExit, ec)
+	if !writeFailed.Load() {
+		ec := make([]byte, 4)
+		binary.BigEndian.PutUint32(ec, uint32(code))
+		frame(streamExit, ec)
+	}
 }
 
 type putArgs struct {
@@ -573,17 +606,24 @@ type metaFileJSON struct {
 
 // writeMetaFile writes the port/pid/token JSON atomically (temp + rename) so
 // a reader never sees a partial file. Mode 0600: the token is a secret.
-func writeMetaFile(path string, port, pid int, bearer []byte) {
-	b, _ := json.Marshal(metaFileJSON{
+func writeMetaFile(path string, port, pid int, bearer []byte) error {
+	b, err := json.Marshal(metaFileJSON{
 		Port:  port,
 		PID:   pid,
 		Token: hex.EncodeToString(bearer),
 	})
+	if err != nil {
+		return err
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0600); err != nil {
-		return
+		return err
 	}
-	_ = os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // waitFileArgs: block until `path` exists and is non-empty, or `timeoutMs`
@@ -692,6 +732,9 @@ func touch() {
 func idleWatch() {
 	for {
 		time.Sleep(time.Second)
+		if activeOps.Load() > 0 {
+			continue
+		}
 		actMu.Lock()
 		since := time.Since(lastAct)
 		actMu.Unlock()

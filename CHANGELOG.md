@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- SSH session timer now uses an 18s grace period once all windows detach, while keeping the 120s watchdog while a window is attached.
+
+### Fixed
+
+- Closing one window no longer kills a shared remote `zygos-tunnel` out from under other windows.
+- Long tunnel ops no longer trip the idle timeout, dropped client sockets clean up their spawned process groups, and huge tunnel request args are rejected instead of eating memory.
+- File transfers, SOCKS5 connects, and remote shell commands now fail promptly when the socket or proxy drops mid-flight instead of hanging.
+- Re-used SOCKS5 and askpass connections no longer lose or reorder coalesced bytes or pile up duplicate prompts.
+- Spawning and killing remote commands now quotes paths and validates PIDs, and failed transport setup cleans up leaked connections.
+
 ## [0.10.4] - 2026-12-21
 
 ### Changed

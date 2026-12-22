@@ -126,6 +126,7 @@ class ProcReadStream extends BufferedReadStream {
     super(
       new Promise<void>((resolve) => {
         child.on("close", () => resolve());
+        child.on("error", () => resolve());
       }),
     );
     stream?.on("data", (chunk: Buffer) => this.push(chunk));
@@ -230,15 +231,22 @@ class TcpStream extends BufferedReadStream implements WriteStream {
 // --- ExecServer ---
 
 export class SshExecServer {
-  private readonly transportClient: TransportClient | undefined;
+  private readonly getTransportClient: () => TransportClient | undefined;
 
   constructor(
     private readonly conn: ISshConnection,
     private readonly socksPort: number | undefined,
     private readonly logger: Logger,
-    transportClient?: TransportClient,
+    transportClient?: TransportClient | (() => TransportClient | undefined),
   ) {
-    this.transportClient = transportClient;
+    this.getTransportClient =
+      typeof transportClient === "function"
+        ? transportClient
+        : () => transportClient;
+  }
+
+  private get transportClient(): TransportClient | undefined {
+    return this.getTransportClient();
   }
 
   /** Spawn a command, returning streaming stdin/stdout/stderr.
@@ -292,10 +300,12 @@ export class SshExecServer {
   ): Promise<SpawnedCommand> {
     const proc = await client.spawn("sh", ["-c", fullCmd]);
     const onExit = proc.onExit.then((e) => ({ status: e.status }));
+    // Swallow rejection on the stream end promises so only onExit surfaces it.
+    const streamEnd = onExit.then(() => undefined, () => undefined);
     return {
       stdin: proc.stdin,
-      stdout: new TransportReadStream(proc.stdout, onExit),
-      stderr: new TransportReadStream(proc.stderr, onExit),
+      stdout: new TransportReadStream(proc.stdout, streamEnd),
+      stderr: new TransportReadStream(proc.stderr, streamEnd),
       onExit,
     };
   }
@@ -340,6 +350,9 @@ export class SshExecServer {
 
   /** Kill a process on the remote by PID. */
   async kill(processId: number): Promise<void> {
+    if (!Number.isInteger(processId) || processId <= 0) {
+      throw new Error(`Invalid processId: ${processId}`);
+    }
     this.logger.info(`[execServer] kill pid=${processId}`);
     if (this.transportClient) {
       return this.transportClient.kill(processId);
@@ -362,8 +375,11 @@ export class SshExecServer {
       const socket = await socks5Connect("127.0.0.1", this.socksPort, host, port);
       const passing = wrapSocket(socket);
       const stream = new TcpStream(passing);
-      const done = new Promise<void>((resolve) => {
-        passing.onDidClose(() => resolve());
+      const done = new Promise<void>((resolve, reject) => {
+        passing.onDidClose((err) => {
+          if (err) reject(err);
+          else resolve();
+        });
       });
       this.logger.info(`[execServer] tcpConnect ${host}:${port} connected`);
       return { stream, done };
@@ -555,7 +571,7 @@ export class SshExecServer {
         `sh -c ${shellQuote('cd "$0" && exec "$@"')} ${shellQuote(options.cwd)}`,
       );
     }
-    parts.push(command);
+    parts.push(shellQuote(command));
     for (const a of args) {
       parts.push(shellQuote(a));
     }

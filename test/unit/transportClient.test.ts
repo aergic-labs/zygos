@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { EventEmitter } from "node:events";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
@@ -400,3 +401,95 @@ async function waitForPortFile(
   }
   throw new Error("server did not write a meta file");
 }
+
+describe("TransportClient error handling and lifecycle", () => {
+  const token = "aa".repeat(32);
+
+  function fakeSocket() {
+    const ee = new EventEmitter() as EventEmitter & {
+      write: (chunk: Buffer) => boolean;
+      end: () => void;
+      destroy: () => void;
+      destroyed: boolean;
+    };
+    ee.destroyed = false;
+    ee.write = () => true;
+    ee.end = () => {};
+    ee.destroy = () => {
+      ee.destroyed = true;
+    };
+    return ee;
+  }
+
+  it("openGetFile rejects onEnd when socket errors mid-stream", async () => {
+    const sock = fakeSocket();
+    const client = new TransportClient({
+      socksPort: 0,
+      port: 0,
+      token,
+      heartbeatIntervalMs: 60_000,
+      connectFn: async () => {
+        setTimeout(() => {
+          sock.emit("data", Buffer.from([0, 0, 0, 0, 0]));
+        }, 0);
+        return sock as unknown as net.Socket;
+      },
+    });
+    client.dispose();
+
+    const { onEnd } = await client.openGetFile("/tmp/file");
+    sock.emit("error", new Error("connection reset"));
+    await expect(onEnd).rejects.toThrow("connection reset");
+  });
+
+  it("putFile rejects when socket closes during drain", async () => {
+    const sock = fakeSocket();
+    sock.write = () => {
+      queueMicrotask(() => sock.emit("close"));
+      return false;
+    };
+    const client = new TransportClient({
+      socksPort: 0,
+      port: 0,
+      token,
+      heartbeatIntervalMs: 60_000,
+      connectFn: async () => sock as unknown as net.Socket,
+    });
+    client.dispose();
+
+    await expect(
+      client.putFile("/tmp/file", Buffer.alloc(1024)),
+    ).rejects.toThrow("connection closed during write");
+  });
+
+  it("dispose suppresses onUnreachable from in-flight health failures", async () => {
+    let calls = 0;
+    let unreachable = 0;
+    const rejectors: Array<(e: Error) => void> = [];
+    const client = new TransportClient({
+      socksPort: 0,
+      port: 0,
+      token,
+      heartbeatIntervalMs: 10,
+      onUnreachable: () => {
+        unreachable++;
+      },
+      connectFn: () => {
+        calls++;
+        return new Promise((_res, rej) => {
+          rejectors.push(rej);
+        });
+      },
+    });
+
+    // Wait for 3 heartbeat ticks to queue up, then dispose before they reject.
+    while (calls < 3) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    client.dispose();
+    for (const rej of rejectors) rej(new Error("down"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unreachable).toBe(0);
+  });
+});
+

@@ -337,4 +337,30 @@ describe("socks5Connect", () => {
       socksSrv.close();
     }
   });
+
+  it("rejects immediately when proxy closes connection during handshake", async () => {
+    const socksSrv = net.createServer((socket) => {
+      socket.end();
+    });
+
+    const socksPort = await new Promise<number>((resolve) => {
+      socksSrv.listen(0, "127.0.0.1", () => {
+        resolve((socksSrv.address() as net.AddressInfo).port);
+      });
+    });
+
+    const start = Date.now();
+    try {
+      await expect(
+        socks5Connect("127.0.0.1", socksPort, "127.0.0.1", 80, 5000),
+      ).rejects.toThrow(/closed connection during handshake/i);
+      expect(Date.now() - start).toBeLessThan(1000);
+    } finally {
+      socksSrv.close();
+    }
+  });
+
+  it("parseIPv4 rejects trailing non-digits in an octet", () => {
+    expect(parseIPv4("1.2.3.4foo")).toBeNull();
+  });
 });

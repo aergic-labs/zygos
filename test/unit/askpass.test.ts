@@ -316,6 +316,32 @@ describe("AskpassServer host password cache scoping", () => {
     expect(showA2).not.toHaveBeenCalled();
     await serverA2.stop();
   });
+
+  it("handles only the first newline-delimited request per connection", async () => {
+    const show = vi.fn().mockResolvedValue("secret");
+    const server = new AskpassServer(mockLogger as any, {
+      scope: "dup@host:22",
+      showPrompt: show,
+    });
+    const handle = await server.start();
+    try {
+      const response = await new Promise<string>((resolve, reject) => {
+        const sock = net.connect(handle, () => {
+          const line = JSON.stringify({ request: "DupPrompt:", token: server.token });
+          sock.write(line + "\n");
+          sock.write(line + "\n");
+        });
+        let out = "";
+        sock.on("data", (d) => { out += d.toString("utf-8"); });
+        sock.on("end", () => resolve(out));
+        sock.on("error", reject);
+      });
+      expect(JSON.parse(response.trim())).toEqual({ password: "secret" });
+      expect(show).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.stop();
+    }
+  });
 });
 
 function sendRaw(

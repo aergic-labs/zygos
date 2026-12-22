@@ -140,7 +140,11 @@ async function main(): Promise<void> {
   // broken. Swallow EPIPE on stdout/stderr so it doesn't kill the process.
   process.stdout?.on?.("error", (err: any) => { if (err?.code !== "EPIPE") throw err; });
   process.stderr?.on?.("error", (err: any) => { if (err?.code !== "EPIPE") throw err; });
-  process.on("SIGTERM", () => log(`[ssh-session] local server received SIGTERM`));
+  process.on("SIGTERM", () => {
+    log(`[ssh-session] local server received SIGTERM`);
+    cleanup(state);
+    process.exit(0);
+  });
   process.on("SIGHUP", () => log(`[ssh-session] local server received SIGHUP`));
   process.on("uncaughtException", (err) => {
     if (err && typeof err === "object" && "code" in err && (err as any).code === "EPIPE") {
@@ -190,11 +194,13 @@ async function main(): Promise<void> {
   });
 
   await new Promise<void>((resolve, reject) => {
+    const onErr = (err: Error) => reject(err);
+    server.once("error", onErr);
     server.listen(config.ipcHandlePath, () => {
+      server.off("error", onErr);
       log(`[ssh-session] listening on ${config.ipcHandlePath}`);
       resolve();
     });
-    server.once("error", reject);
   });
 
   // Keep the process alive until ssh dies or shutdown fires.
@@ -294,11 +300,15 @@ export function writePersistenceFile(state: ServerState): void {
 
 export function resetShutdownTimer(state: ServerState): void {
   if (state.shutdownTimer) clearTimeout(state.shutdownTimer);
+  const timeoutMs =
+    state.refcount > 0
+      ? (state.config.attachedTimeoutMs ?? state.config.shutdownTimeoutMs)
+      : state.config.shutdownTimeoutMs;
   state.shutdownTimer = setTimeout(() => {
     log("[ssh-session] shutdown timer fired, exiting");
     cleanup(state);
     state.onShutdown();
-  }, state.config.shutdownTimeoutMs);
+  }, timeoutMs);
 }
 
 export function cleanup(state?: ServerState): void {
@@ -361,11 +371,17 @@ export async function handleRequest(
       await handlePutFile(state, req, res);
     } else if (path === "/attach") {
       state.refcount++;
+      // Re-arm after refcount changes so the attached watchdog replaces the
+      // shorter detached grace period.
+      resetShutdownTimer(state);
       log(`[ssh-session] attached (refcount=${state.refcount})`);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, socksPort: state.socksPort }));
     } else if (path === "/detach") {
       if (state.refcount > 0) state.refcount--;
+      // Re-arm after refcount changes so dropping to 0 switches back to the
+      // short detached grace period.
+      resetShutdownTimer(state);
       log(`[ssh-session] detached (refcount=${state.refcount})`);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
@@ -584,7 +600,15 @@ export function doRunShellCommand(
 
     const cleanup = () => {
       child.stdout?.removeListener("data", onData);
+      child.removeListener("close", onClose);
       if (timer) clearTimeout(timer);
+    };
+
+    const onClose = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("ssh exited before command completed"));
     };
 
     const onData = (chunk: Buffer) => {
@@ -630,6 +654,7 @@ export function doRunShellCommand(
     }
 
     child.stdout.on("data", onData);
+    child.once("close", onClose);
     child.stdin.write(cmd);
   });
 }

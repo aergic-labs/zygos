@@ -1160,6 +1160,27 @@ describe("SshRemoteResolver shared transport (session path)", () => {
       resolver.resolve(auth, { resolveAttempt: 1 }),
     ).rejects.toThrow(/tunnel-meta.json has an invalid token/);
   });
+
+  it("closes conn when createTransport fails after connecting", async () => {
+    const closeSpy = vi.spyOn(fake, "close");
+    fake.setResponse("tunnel-meta.json", ok("{not valid json"));
+
+    const auth = authority("session-leak-check-host");
+    await expect(
+      resolver.resolve(auth, { resolveAttempt: 1 }),
+    ).rejects.toThrow(/tunnel-meta.json exists but is malformed/);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispose does not kill remote tunnel or delete tunnel-meta.json", async () => {
+    const auth = authority("session-keep-tunnel-host");
+    await resolver.resolve(auth, { resolveAttempt: 1 });
+    const callsBeforeDispose = fake.calls.length;
+    resolver.dispose();
+    const afterCalls = fake.calls.slice(callsBeforeDispose);
+    expect(afterCalls.some((c) => c.includes("tunnel-meta.json"))).toBe(false);
+    expect(afterCalls.some((c) => /\bkill\b/.test(c))).toBe(false);
+  });
 });
 
 // --- registerResolver() ---

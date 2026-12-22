@@ -1127,18 +1127,14 @@ export class SshRemoteResolver {
       this.connections.set(execKey, flow);
       shared.flows.add(flow);
 
-      // The transport client is shared with the resolve flow. Passed to
-      // SshExecServer.spawn for real streaming stdin/stdout/stderr.
-      // ZygosTransport (contract + zygos ops), handed to the exec server
-      // typed as the base TransportClient so it can only reach the contract.
-      const transportClient: TransportClient | undefined =
-        shared.transportClient;
-
+      // Live lookup so in-place transport restarts transparently update
+      // this ExecServer instead of leaving it pinned to a disposed client.
+      const sharedTransport = shared;
       const execServer = new SshExecServer(
-        shared.conn,
-        shared.socksPort,
+        sharedTransport.conn,
+        sharedTransport.socksPort,
         this.logger,
-        transportClient,
+        (): TransportClient | undefined => sharedTransport.transportClient,
       );
       this.logger.info(`[resolveExecServer] ready for ${hostLabel}`);
       return execServer;
@@ -1250,9 +1246,11 @@ export class SshRemoteResolver {
     const askpass = await this.maybeStartAskpass(
       `${dest.user ? `${dest.user}@` : ""}${dest.host}:${dest.port ?? 22}`,
     );
+    let conn: ISshConnection | undefined;
+    let sharedRef: SharedTransport | undefined;
     try {
       report("Connecting via SSH...");
-      const { conn } = await connectWithSocksRetry(async (socksPort) => {
+      const connected = await connectWithSocksRetry(async (socksPort) => {
         const c = this.connectionFactory!(dest, {
           logger: this.logger,
           ...this.connectionExtras(),
@@ -1262,8 +1260,9 @@ export class SshRemoteResolver {
         await c.connect();
         return c;
       }, this.logger);
+      conn = connected.conn;
 
-      const sharedRef: SharedTransport = {
+      const ref: SharedTransport = {
         authority,
         conn,
         socksPort: 0,
@@ -1283,10 +1282,11 @@ export class SshRemoteResolver {
         restartingTransport: false,
         agentForwarded: false,
       };
+      sharedRef = ref;
 
       const markSharedDead = (): void => {
-        if (sharedRef.dead) return;
-        sharedRef.dead = true;
+        if (ref.dead) return;
+        ref.dead = true;
       };
 
       let restartingTransport = false;
@@ -1295,15 +1295,15 @@ export class SshRemoteResolver {
         arch: string,
       ): Promise<void> => {
         const t = await this.startTransport(
-          conn,
+          conn!,
           home,
           arch,
-          sharedRef.socksPort,
+          ref.socksPort,
         );
-        sharedRef.transportPort = t.port;
-        sharedRef.transportToken = t.token;
+        ref.transportPort = t.port;
+        ref.transportToken = t.token;
         const client = new ZygosTransport({
-          socksPort: sharedRef.socksPort,
+          socksPort: ref.socksPort,
           port: t.port,
           token: t.token,
           logger: this.logger,
@@ -1311,23 +1311,23 @@ export class SshRemoteResolver {
             void handleTransportUnreachable();
           },
         });
-        conn.setTransportClient(client);
-        sharedRef.transportClient = client;
+        conn!.setTransportClient(client);
+        ref.transportClient = client;
       };
 
       const handleTransportUnreachable = async (): Promise<void> => {
-        if (restartingTransport || sharedRef.dead) return;
+        if (restartingTransport || ref.dead) return;
         restartingTransport = true;
-        sharedRef.restartingTransport = true;
+        ref.restartingTransport = true;
         this.logger.error(
           "[health] transport unreachable - restarting in place",
         );
         try {
-          const old = sharedRef.transportClient;
-          await startTransportClient(sharedRef.home, sharedRef.arch);
+          const old = ref.transportClient;
+          await startTransportClient(ref.home, ref.arch);
           old?.dispose();
           this.logger.info(
-            `[health] transport restarted in place on port ${sharedRef.transportPort}`,
+            `[health] transport restarted in place on port ${ref.transportPort}`,
           );
         } catch (err) {
           this.logger.error(
@@ -1336,7 +1336,7 @@ export class SshRemoteResolver {
           markSharedDead();
         } finally {
           restartingTransport = false;
-          sharedRef.restartingTransport = false;
+          ref.restartingTransport = false;
         }
       };
 
@@ -1380,11 +1380,11 @@ export class SshRemoteResolver {
               }
             },
             onProbed: async ({ home, arch }) => {
-              sharedRef.home = home;
-              sharedRef.arch = arch;
-              const sp = conn.getSocksPort();
+              ref.home = home;
+              ref.arch = arch;
+              const sp = connected.conn.getSocksPort();
               await waitForPort(sp, 10_000);
-              sharedRef.socksPort = sp;
+              ref.socksPort = sp;
               // The transport is required, not optional. A silent fallback to
               // base64 here used to hide transport-start failures (e.g. the
               // handlePutFile mkdir bug) behind a confusing downstream error
@@ -1455,9 +1455,24 @@ export class SshRemoteResolver {
         await askpass.evictHostPasswords();
       }
       try {
+        sharedRef?.monitor?.stop();
+      } catch {
+        /* ignore */
+      }
+      try {
+        sharedRef?.transportClient?.dispose();
+      } catch {
+        /* ignore */
+      }
+      try {
         void askpass?.stop();
       } catch {
         /* ignore */
+      }
+      if (conn) {
+        void conn.close().catch(() => {
+          /* best effort */
+        });
       }
       throw err;
     }
@@ -1473,9 +1488,10 @@ export class SshRemoteResolver {
     }
   }
 
-  /** Tear down a shared transport: stop the monitor, stop askpass, kill
-   *  the forward, close the conn, and clean up transport files on the
-   *  remote. Best-effort; safe to call on a partially-constructed shared. */
+  /** Tear down local resources for a shared transport. Best-effort; safe
+   *  to call on a partially-constructed shared. Leaves the remote
+   *  zygos-tunnel daemon running (other windows on the same host share it;
+   *  it exits on its own idle timeout once all clients disconnect). */
   private killSharedTransport(shared: SharedTransport): void {
     try {
       shared.monitor?.stop();
@@ -1492,37 +1508,11 @@ export class SshRemoteResolver {
     } catch {
       /* ignore */
     }
-    // Clean up transport files on the remote. Only when the transport
-    // started (transportPort > 0). Best-effort, fire-and-forget. The binary
-    // is left in place (reused next session); only the meta file and log
-    // are removed. The pid lives in tunnel-meta.json (single atomic JSON
-    // file with port/pid/token): read it, kill the process, then rm the
-    // meta + log.
-    if (shared.transportPort > 0 && shared.home) {
-      const dir = `${shared.home}/.ssh-remote`;
-      const metaFile = `${dir}/tunnel-meta.json`;
-      void shared.conn
-        .exec(`cat ${shellQuote(metaFile)} 2>/dev/null`, undefined, true)
-        .then((r) => {
-          const meta = parseMetaFile(r.stdout);
-          if (meta && meta.pid > 0) {
-            void shared.conn.exec(`kill ${meta.pid} 2>/dev/null`).catch(() => {
-              /* best effort */
-            });
-          }
-        })
-        .catch(() => {
-          /* best effort */
-        });
-      const cmd =
-        `rm -rf ${shellQuote(metaFile)} ` + `${shellQuote(`${dir}/tunnel.log`)}`;
-      void shared.conn.exec(cmd).catch(() => {
-        /* best effort */
-      });
-    }
     // Closing the connection stops the local server and its ssh child.
     // No separate forward or server process to kill.
-    void shared.conn.close();
+    void shared.conn.close().catch(() => {
+      /* best effort */
+    });
   }
 
   /** Kill all active connections (called on deactivate). */
@@ -1575,7 +1565,13 @@ export class SshRemoteResolver {
     if (flow.kind === "resolve" && flow.ownsServer) {
       // Only remove token/PID/port files if we started the server.
       // A reused server from another window still needs them.
-      void removeConnectionTokenFile(shared.conn, flow.tokenFile, this.logger);
+      void removeConnectionTokenFile(
+        shared.conn,
+        flow.tokenFile,
+        this.logger,
+      ).catch(() => {
+        /* best effort */
+      });
       if (shared.installPath && shared.transportClient) {
         const transport = shared.transportClient;
         void Promise.all([
@@ -1589,7 +1585,9 @@ export class SshRemoteResolver {
             this.logger,
             transport,
           ),
-        ]);
+        ]).catch(() => {
+          /* best effort */
+        });
       }
     }
     // Detach from the shared transport.

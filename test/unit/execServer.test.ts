@@ -231,4 +231,40 @@ describe("SshExecServer.spawn", () => {
     await server.spawn("cmd", ["arg"], { cwd: "/work" });
     // Should not throw
   });
+
+  it("shell-quotes command path containing spaces", async () => {
+    const conn = new MockSshConnection();
+    let seenCmd = "";
+    conn.spawnProcess = ((cmd: string) => {
+      seenCmd = cmd;
+      return MockSshConnection.prototype.spawnProcess.call(conn, cmd);
+    }) as any;
+    const server = new SshExecServer(conn as any, undefined, noopLogger as any);
+    await server.spawn("/opt/my tools/docker", ["ps"]);
+    expect(seenCmd).toBe("'/opt/my tools/docker' 'ps'");
+  });
+
+  it("reads transportClient dynamically when given a getter", async () => {
+    const conn = new MockSshConnection();
+    const first = { env: async () => ({ env: { WHICH: "first" }, osPlatform: "linux" }) };
+    const second = { env: async () => ({ env: { WHICH: "second" }, osPlatform: "linux" }) };
+    let current: any = first;
+    const server = new SshExecServer(
+      conn as any,
+      undefined,
+      noopLogger as any,
+      () => current,
+    );
+    expect((await server.env()).env.WHICH).toBe("first");
+    current = second;
+    expect((await server.env()).env.WHICH).toBe("second");
+  });
+
+  it("rejects non-integer or non-positive processId in kill", async () => {
+    const conn = new MockSshConnection();
+    const server = new SshExecServer(conn as any, undefined, noopLogger as any);
+    await expect(server.kill(0)).rejects.toThrow(/Invalid processId/);
+    await expect(server.kill(-5)).rejects.toThrow(/Invalid processId/);
+    await expect(server.kill(1.5)).rejects.toThrow(/Invalid processId/);
+  });
 });

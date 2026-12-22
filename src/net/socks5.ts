@@ -60,20 +60,34 @@ export function socks5Connect(
     // preserve any trailing bytes for the consumer.
     let buf = Buffer.alloc(0);
 
-    const fail = (msg: string): void => {
+    const cleanup = (): void => {
       clearTimeout(timer);
       socket.removeListener("data", onData);
+      socket.removeListener("error", onError);
+      socket.removeListener("close", onClose);
+    };
+
+    const fail = (msg: string): void => {
+      cleanup();
       socket.destroy();
       rejectRefused(msg);
     };
 
-    socket.once("error", (err) => {
-      clearTimeout(timer);
+    const onError = (err: Error): void => {
+      cleanup();
       // Re-throw verbatim so `code`/`syscall` reach vscode's reconnect
       // loop (ECONNREFUSED+connect is retryable). Wrapping loses the shape
       // and vscode surfaces a permanent-error dialog.
       reject(err);
-    });
+    };
+
+    const onClose = (): void => {
+      if (phase === "done") return;
+      fail("SOCKS5 proxy closed connection during handshake");
+    };
+
+    socket.once("error", onError);
+    socket.once("close", onClose);
 
     // Each handler returns true when it consumed a complete message and
     // advanced the phase, or false when it needs more bytes (or has failed).
@@ -116,24 +130,23 @@ export function socks5Connect(
       }
       if (buf.length < replyLen) return false; // wait for the full reply
 
-      // Anything past the reply is real tunneled data that arrived coalesced
-      // with the reply - hand it back to the socket so the consumer sees it.
       // Copy any bytes coalesced after the reply - they are real tunneled
-      // data. subarray() is a view over `buf`; copy so it survives.
+      // data. Pause before unshift so re-queued bytes stay ahead of later TCP
+      // chunks, then resume when the consumer attaches its data listener.
       const leftover = Buffer.from(buf.subarray(replyLen));
-      socket.removeListener("data", onData);
-      clearTimeout(timer);
+      cleanup();
       phase = "done";
-      resolve(socket);
-      // Deliver the leftover once the consumer has attached its `data` handler.
-      // resolve() schedules the caller's continuation (which attaches the
-      // handler) on the microtask queue; setImmediate fires after that, so the
-      // listener is present. unshift() is unreliable here: the socket is
-      // flowing with no listener, so re-queued bytes would be emitted to
-      // nobody on the next tick, before the consumer attaches.
       if (leftover.length > 0) {
-        setImmediate(() => socket.emit("data", leftover));
+        socket.pause();
+        socket.unshift(leftover);
+        const onNewListener = (event: string | symbol): void => {
+          if (event !== "data") return;
+          socket.removeListener("newListener", onNewListener);
+          process.nextTick(() => socket.resume());
+        };
+        socket.on("newListener", onNewListener);
       }
+      resolve(socket);
       return false;
     };
 
@@ -192,8 +205,9 @@ export function parseIPv4(host: string): Buffer | null {
   if (parts.length !== 4) return null;
   const buf = Buffer.allocUnsafe(4);
   for (let i = 0; i < 4; i++) {
+    if (!/^\d+$/.test(parts[i])) return null;
     const octet = parseInt(parts[i], 10);
-    if (isNaN(octet) || octet < 0 || octet > 255) return null;
+    if (octet < 0 || octet > 255) return null;
     buf[i] = octet;
   }
   return buf;

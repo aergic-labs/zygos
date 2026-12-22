@@ -33,15 +33,15 @@ import type {
   StatusResponse,
 } from "./protocol";
 
+/** Grace period after the last window detaches (enough for a reload). */
+const SHUTDOWN_TIMEOUT_MS = 18_000;
 /**
- * Idle timeout for the local server. The keepalive comes from the client's
- * event loop, so a stalled extension host (sync work on a large tarball, GC
- * pause, machine sleep) looks exactly like a dead client. A short window turns
- * any such stall into a killed ssh session, and every in-flight exec and
- * tunnel stream dies with it. Reaping an abandoned server is not urgent, so
- * keep this well above any plausible client stall.
+ * Dead-client watchdog while at least one window is attached. The keepalive
+ * runs on the extension host's event loop, so a brief stall (sync work, GC,
+ * AV scan) looks like a dead client; keep this high enough not to kill live
+ * work while still reaping a crashed host.
  */
-const SHUTDOWN_TIMEOUT_MS = 120_000;
+const ATTACHED_TIMEOUT_MS = 120_000;
 const KEEPALIVE_INTERVAL_MS = 6_000;
 
 export interface SshSessionClientOptions {
@@ -115,6 +115,7 @@ export class SshSessionClient {
       dataFilePath: this.dataFilePath,
       logFilePath: this.logFilePath,
       shutdownTimeoutMs: SHUTDOWN_TIMEOUT_MS,
+      attachedTimeoutMs: ATTACHED_TIMEOUT_MS,
       keepaliveIntervalMs: KEEPALIVE_INTERVAL_MS,
       handshakeTimeoutMs: this.opts.handshakeTimeoutMs,
     };
