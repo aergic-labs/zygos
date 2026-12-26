@@ -43,6 +43,7 @@ export interface ForkTemplate {
  *   Devin        -> ${windsurfVersion}    (product.json windsurfVersion)
  *   Antigravity  -> ${ideVersion}         (product.json ideVersion)
  *   Qoder        -> ${productVersion}     (product.json productVersion)
+ *   Cursor       -> ${commit}             (product.json serverDownloadUrlTemplate)
  */
 export const FORK_TEMPLATES: ForkTemplate[] = [
   {
@@ -60,6 +61,12 @@ export const FORK_TEMPLATES: ForkTemplate[] = [
       "https://github.com/VSCodium/vscodium/releases/download/${nearestVsCodiumVersion}/vscodium-reh-${os}-${arch}-${nearestVsCodiumVersion}.tar.gz",
     checksumMethod: "sidecar",
     checksumAlgo: "sha256",
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    template:
+      "https://cursor.blob.core.windows.net/remote-releases/${commit}/vscode-reh-${os}-${arch}.tar.gz",
   },
   {
     id: "kiro",

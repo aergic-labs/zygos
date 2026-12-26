@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Cursor preset in the server download configuration: `cursor.blob.core.windows.net` REH tarballs, keyed on `${commit}`.
+
 ## [0.10.6] - 2026-12-26
 
 ### Changed
