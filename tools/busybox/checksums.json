@@ -11,9 +11,9 @@
     {
       "alpineArch": "aarch64",
       "runtimeArch": "arm64",
-      "packageVersion": "1.37.0-r32",
-      "apkSha256": "677be92640c267bb276d96701dbda9c771fcfea7a08a8b7b43d3b2c67e520834",
-      "binarySha256": "3870333852b87ff1c399508cba64ce1ad929ee452abba12ac5df0eb835b96619"
+      "packageVersion": "1.37.0-r35",
+      "apkSha256": "dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8",
+      "binarySha256": "09f52d938190b3b101505c4011ee1a611c5a61ea745008aa6b37bc8f3cdc0345"
     }
   ]
 }

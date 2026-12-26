@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- `zygos.forwardAuthToken` now defaults to `"prompt"` (asks once per host and remembers the answer); legacy boolean `true`/`false` values remain accepted.
+- Release workflow splits verification/build from Open VSX publishing, pins GitHub Actions by commit SHA, and runs lockfile-pinned `ovsx@1.5.0` directly instead of `npx --yes`.
+- Updated bundled arm64 busybox to `1.37.0-r35` (matching x64) and added a remote version stamp so existing remotes upgrade busybox atomically.
+
+### Fixed
+
+- Windows askpass now runs via a Node preload (`askpass-preload.mjs`) instead of `askpass.cmd` / `cmd.exe`, and disables keyboard-interactive on Windows with OpenSSH `< 8.5`.
+- Go transport now uses per-connection mutual HMAC-SHA256 authentication (with protocol versioned `tunnel-meta.json` and exit cleanup) and passes `OP.EXEC`/`OP.SPAWN` environment variables via process env instead of `sh -c` argv.
+- Persistent SSH sessions now key persistence files, logs, and IPC tokens by canonical destination + port + ssh command/args so different ports on the same host never share a session.
+- Server tarball downloads now fail closed on checksum fetch errors, defer cache writes until verification passes, and evict mismatched cache entries.
+- Askpass now limits caching to standard password prompts (and passphrases only on OpenSSH `>= 8.5`), shows explicit confirmation dialogs for host-key prompts, and rotates the master key + unlinks `askpass.db` on clear.
+- Redacted environment variable values in `execServer` spawn logs, restricted `zygos.log` dir/file modes to `0700`/`0600`, set `umask 077` before writing remote auth files, and tightened SSH host/user validation against shell metacharacters.
+
 ## [0.10.5] - 2026-12-22
 
 ### Changed

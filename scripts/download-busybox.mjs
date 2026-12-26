@@ -84,6 +84,12 @@ function extractFromTarGz(gzBuf, targetPath) {
 
 async function main() {
   const checksums = JSON.parse(await readFile(CHECKSUMS_PATH, "utf-8"));
+  const versions = new Set(checksums.binaries.map((b) => b.packageVersion));
+  if (versions.size !== 1) {
+    throw new Error(
+      `Busybox architecture version skew in checksums.json: ${[...versions].join(", ")}`,
+    );
+  }
   const alpineVer = checksums.alpineVersion;
   const cdn = `https://dl-cdn.alpinelinux.org/alpine/v${alpineVer}/main`;
 

@@ -347,9 +347,26 @@
           "scope": "application"
         },
         "zygos.forwardAuthToken": {
-          "type": "boolean",
-          "default": true,
-          "description": "Copy the local IDE sign-in token to the remote host on connect so the remote server can authenticate on its own. Currently applies to Kiro only. Disable to keep the token off remote hosts.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "prompt",
+                "always",
+                "never"
+              ],
+              "enumDescriptions": [
+                "Ask once per host before copying sign-in credentials and remember the answer.",
+                "Always copy local IDE sign-in credentials to every remote host on connect.",
+                "Never copy local IDE sign-in credentials to remote hosts."
+              ]
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "default": "prompt",
+          "description": "Control copying local IDE sign-in credentials (e.g. Kiro SSO token and client registration) to remote hosts. Copied files persist on the remote after disconnect.",
           "order": 24,
           "scope": "application"
         },
@@ -407,7 +424,7 @@
     "eslint": "^10.8.0",
     "fast-check": "^3.23.0",
     "knip": "^6.15.0",
-    "ovsx": "^0.10.12",
+    "ovsx": "1.5.0",
     "typescript": "^5.8.0",
     "typescript-eslint": "^8.0.0",
     "vite": "^8.3.0",

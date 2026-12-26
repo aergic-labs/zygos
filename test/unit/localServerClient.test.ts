@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
-import { SshSessionClient } from "../../src/ssh/sshSession/client";
+import { SshSessionClient, computeSessionKey } from "../../src/ssh/sshSession/client";
 import {
   initSshSessionSecret,
   disposeSshSessionSecret,
@@ -115,13 +115,15 @@ describe("SshSessionClient", () => {
     await new Promise<void>((resolve) => server.on("listening", resolve));
 
     // Write a persistence file pointing at the mock server.
-    const dataFilePath = path.join(tmpDir, "test%40host.json");
+    const key = computeSessionKey({ destination: "test@host", sshCommand: "ssh", sshArgs: [] });
+    const dataFilePath = path.join(tmpDir, `${key}.json`);
     fs.writeFileSync(dataFilePath, JSON.stringify({
       pid: process.pid,
       ipcHandlePath: socketPath,
       socksPort,
       startupTime: Date.now(),
-      sshSessionProtocolVersion: 1,
+      sshSessionProtocolVersion: 2,
+      sessionKey: key,
     }));
 
     const client = new SshSessionClient({
@@ -154,13 +156,15 @@ describe("SshSessionClient", () => {
     const server = createMockServer(socketPath, socksPort);
     await new Promise<void>((resolve) => server.on("listening", resolve));
 
-    const dataFilePath = path.join(tmpDir, "test%40host.json");
+    const key = computeSessionKey({ destination: "test@host", sshCommand: "ssh", sshArgs: [] });
+    const dataFilePath = path.join(tmpDir, `${key}.json`);
     fs.writeFileSync(dataFilePath, JSON.stringify({
       pid: process.pid,
       ipcHandlePath: socketPath,
       socksPort,
       startupTime: Date.now(),
-      sshSessionProtocolVersion: 1,
+      sshSessionProtocolVersion: 2,
+      sessionKey: key,
     }));
 
     const client = new SshSessionClient({
@@ -194,13 +198,15 @@ describe("SshSessionClient", () => {
     });
     await new Promise<void>((resolve) => server.on("listening", resolve));
 
-    const dataFilePath = path.join(tmpDir, "test%40host.json");
+    const key = computeSessionKey({ destination: "test@host", sshCommand: "ssh", sshArgs: [] });
+    const dataFilePath = path.join(tmpDir, `${key}.json`);
     fs.writeFileSync(dataFilePath, JSON.stringify({
       pid: process.pid,
       ipcHandlePath: socketPath,
       socksPort,
       startupTime: Date.now(),
-      sshSessionProtocolVersion: 1,
+      sshSessionProtocolVersion: 2,
+      sessionKey: key,
     }));
 
     const client = new SshSessionClient({
@@ -255,7 +261,8 @@ describe("SshSessionClient", () => {
         contacted = true;
       });
 
-      const dataFilePath = path.join(tmpDir, "test%40host.json");
+      const key = computeSessionKey({ destination: "test@host", sshCommand: "ssh", sshArgs: [] });
+      const dataFilePath = path.join(tmpDir, `${key}.json`);
       fs.writeFileSync(
         dataFilePath,
         JSON.stringify({
@@ -263,7 +270,8 @@ describe("SshSessionClient", () => {
           ipcHandlePath: socketPath,
           socksPort,
           startupTime: Date.now(),
-          sshSessionProtocolVersion: 1,
+          sshSessionProtocolVersion: 2,
+          sessionKey: key,
         }),
       );
 
@@ -317,13 +325,15 @@ describe("SshSessionClient", () => {
     });
     await new Promise<void>((resolve) => server.on("listening", resolve));
 
-    const dataFilePath = path.join(tmpDir, "test%40host.json");
+    const key = computeSessionKey({ destination: "test@host", sshCommand: "ssh", sshArgs: [] });
+    const dataFilePath = path.join(tmpDir, `${key}.json`);
     fs.writeFileSync(dataFilePath, JSON.stringify({
       pid: process.pid,
       ipcHandlePath: socketPath,
       socksPort,
       startupTime: Date.now(),
-      sshSessionProtocolVersion: 1,
+      sshSessionProtocolVersion: 2,
+      sessionKey: key,
     }));
 
     const client = new SshSessionClient({
@@ -342,6 +352,66 @@ describe("SshSessionClient", () => {
     expect(result.exitCode).toBe(0);
 
     await client.stop();
+    server.close();
+  });
+
+  it("does not reuse a session when the port differs (M1)", async () => {
+    const socketPath = makeSocketPath(tmpDir);
+    const socksPort = 22222;
+    const server = createMockServer(socketPath, socksPort);
+    await new Promise<void>((resolve) => server.on("listening", resolve));
+
+    const key2222 = computeSessionKey({
+      destination: "test@host",
+      sshCommand: "ssh",
+      sshArgs: ["-p", "2222"],
+    });
+    const key2200 = computeSessionKey({
+      destination: "test@host",
+      sshCommand: "ssh",
+      sshArgs: ["-p", "2200"],
+    });
+    expect(key2222).not.toBe(key2200);
+
+    // Ephemeral -D local SOCKS ports must produce the same session key.
+    const keySocksA = computeSessionKey({
+      destination: "test@host",
+      sshCommand: "ssh",
+      sshArgs: ["-p", "2222", "-D", "127.0.0.1:51449"],
+    });
+    const keySocksB = computeSessionKey({
+      destination: "test@host",
+      sshCommand: "ssh",
+      sshArgs: ["-p", "2222", "-D", "127.0.0.1:57139"],
+    });
+    expect(keySocksA).toBe(key2222);
+    expect(keySocksB).toBe(key2222);
+
+    fs.writeFileSync(
+      path.join(tmpDir, `${key2222}.json`),
+      JSON.stringify({
+        pid: process.pid,
+        ipcHandlePath: socketPath,
+        socksPort,
+        startupTime: Date.now(),
+        sshSessionProtocolVersion: 2,
+        sessionKey: key2222,
+      }),
+    );
+
+    const client2200 = new SshSessionClient({
+      destination: "test@host",
+      sshCommand: "ssh",
+      sshArgs: ["-p", "2200"],
+      serverScriptPath: "/fake/localServer.js",
+      nodePath: process.execPath,
+      dataDir: tmpDir,
+      logger: noopLogger as any,
+    });
+    (client2200 as any).sessionKey = key2200;
+    (client2200 as any).dataFilePath = path.join(tmpDir, `${key2200}.json`);
+
+    expect(await (client2200 as any).tryReconnect()).toBeNull();
     server.close();
   });
 

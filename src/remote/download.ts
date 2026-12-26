@@ -118,6 +118,7 @@ export function configureDownloadCache(
 export async function downloadToBuffer(
   url: string,
   onProgress?: DownloadProgressFn,
+  options?: { skipCacheWrite?: boolean },
 ): Promise<Buffer> {
   assertSecureUrl(url);
   const dir = configuredCachePath;
@@ -143,15 +144,33 @@ export async function downloadToBuffer(
 
   const body = await fetchWithRetries(url, onProgress);
 
-  if (dir) {
-    try {
-      await cacache.put(dir, url, body);
-      diagnostics.onCacheStatus?.("updated", url);
-    } catch {
-      // A failed cache write does not fail the install.
-    }
+  if (dir && !options?.skipCacheWrite) {
+    await putDownloadCache(url, body);
   }
   return body;
+}
+
+/** Write a verified buffer to the download cache. Best-effort. */
+export async function putDownloadCache(url: string, body: Buffer): Promise<void> {
+  const dir = configuredCachePath;
+  if (!dir) return;
+  try {
+    await cacache.put(dir, url, body);
+    diagnostics.onCacheStatus?.("updated", url);
+  } catch {
+    // A failed cache write does not fail the install.
+  }
+}
+
+/** Evict a rejected/corrupted entry from the download cache. Best-effort. */
+export async function evictDownloadCache(url: string): Promise<void> {
+  const dir = configuredCachePath;
+  if (!dir) return;
+  try {
+    await cacache.rm.entry(dir, url);
+  } catch {
+    // Entry may not exist.
+  }
 }
 
 /**

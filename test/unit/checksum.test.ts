@@ -176,10 +176,10 @@ describe("fetchExpectedChecksum - sidecar", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toEqual({ reason: "not-found" });
   });
 
-  it("returns no-source on 403", async () => {
+  it("returns not-found on 403", async () => {
     const fetchFn = vi.fn().mockResolvedValue(makeResponse(403, ""));
     const result = await fetchExpectedChecksum(
       "https://example.com/server.tar.gz",
@@ -189,10 +189,10 @@ describe("fetchExpectedChecksum - sidecar", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toEqual({ reason: "not-found" });
   });
 
-  it("returns no-source when fetch throws", async () => {
+  it("returns fetch-failed when fetch throws", async () => {
     const fetchFn = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
     const result = await fetchExpectedChecksum(
       "https://example.com/server.tar.gz",
@@ -202,10 +202,10 @@ describe("fetchExpectedChecksum - sidecar", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toMatchObject({ reason: "fetch-failed" });
   });
 
-  it("returns no-source when sidecar body is empty", async () => {
+  it("returns not-found when sidecar body is empty", async () => {
     const fetchFn = vi.fn().mockResolvedValue(makeResponse(200, "   "));
     const result = await fetchExpectedChecksum(
       "https://example.com/server.tar.gz",
@@ -215,7 +215,7 @@ describe("fetchExpectedChecksum - sidecar", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toEqual({ reason: "not-found" });
   });
 
   it("returns no-source when checksumAlgo not set", async () => {
@@ -294,10 +294,10 @@ describe("fetchExpectedChecksum - manifest", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toEqual({ reason: "not-found" });
   });
 
-  it("returns no-source when fetch throws", async () => {
+  it("returns fetch-failed when fetch throws", async () => {
     const fetchFn = vi.fn().mockRejectedValue(new Error("timeout"));
     const result = await fetchExpectedChecksum(
       "https://example.com/server.tar.gz",
@@ -311,10 +311,10 @@ describe("fetchExpectedChecksum - manifest", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toMatchObject({ reason: "fetch-failed" });
   });
 
-  it("returns no-source when field not in JSON", async () => {
+  it("returns not-found when field not in JSON", async () => {
     const fetchFn = vi.fn().mockResolvedValue(
       makeResponse(200, JSON.stringify({ other: "x" })),
     );
@@ -330,7 +330,7 @@ describe("fetchExpectedChecksum - manifest", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toEqual({ reason: "not-found" });
   });
 
   it("returns no-source when manifestTemplate/field missing", async () => {
@@ -357,7 +357,7 @@ describe("fetchExpectedChecksum - manifest", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toMatchObject({ reason: "fetch-failed" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
@@ -375,7 +375,7 @@ describe("fetchExpectedChecksum - manifest", () => {
       makeLogger(),
       fetchFn as unknown as typeof fetch,
     );
-    expect(result).toEqual({ reason: "no-source" });
+    expect(result).toMatchObject({ reason: "fetch-failed" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 });

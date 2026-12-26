@@ -40,8 +40,9 @@ import { type ISshConnection, type SshConnectOptions, type ExecResult } from "..
 import { sshSettings } from "../ssh/sshConfig";
 import { SshSession } from "../ssh/sshSession/connection";
 import { sshSessionSecretReady } from "../ssh/sshSessionSecret";
-import { decodeAuthority, parseAuthority } from "../ssh/destination";
+import { decodeAuthority, parseAuthority, formatSshDestination } from "../ssh/destination";
 import { detectPlatform, getProductInfo } from "../platform";
+import type { PlatformAdapter } from "../platform/types";
 import { ensureServerInstalled } from "../remote/install";
 import {
   shellQuote,
@@ -61,9 +62,14 @@ import {
 import { socks5Connect } from "../net/socks5";
 import { wrapSocket } from "../net/managedConnection";
 import { SshExecServer } from "../remote/execServer";
-import { TransportClient, probeTransportAlive } from "../transport/client";
+import {
+  TransportClient,
+  TRANSPORT_PROTO_VERSION,
+  probeTransportAlive,
+} from "../transport/client";
 import { ZygosTransport } from "../transport/zygos";
 import { AskpassServer } from "../ssh/askpassServer";
+import { getOpenSshVersion, isOpenSshAtLeast } from "../ssh/sshVersion";
 import {
   acquireLockAndProbeZombie,
   finalizeServerStart,
@@ -208,6 +214,7 @@ export class SshRemoteResolver {
     private readonly connectionFactory: ConnectionFactory | undefined,
     private readonly workspaceState?: vscode.Memento,
     private readonly sshSessionDeps?: SshSessionDeps,
+    private readonly globalState?: vscode.Memento,
   ) {
     if (!this.connectionFactory) {
       this.connectionFactory = (dest, opts) => this.defaultConnectionFactory(dest, opts);
@@ -450,19 +457,15 @@ export class SshRemoteResolver {
     const locked = lockProbe.locked;
 
     // Copy the IDE auth files (e.g. Kiro SSO token + refresh-registration
-    // sibling) so the remote can authenticate and refresh on its own.
-    // On the session path with a tunnel, this routes through POST /exec
-    // (binary) instead of the base64 heredoc hack. Sent to every host the
-    // user connects to unless zygos.forwardAuthToken is off.
-    const forwardAuth = vscode.workspace
-      .getConfiguration("zygos")
-      .get<boolean>("forwardAuthToken", true);
-    if (forwardAuth) {
+    // sibling) when allowed by zygos.forwardAuthToken ("prompt" | "always" |
+    // "never", plus legacy boolean true/false).
+    const hostKey = formatSshDestination(dest);
+    if (await this.shouldForwardAuthToken(hostKey, platform)) {
       report("Copying auth files...");
       await copyAuthFiles(conn, installResult.home, platform, this.logger);
     } else {
       this.logger.info(
-        "[auth-token] forwarding disabled (zygos.forwardAuthToken is off)",
+        `[auth-token] forwarding skipped for ${hostKey}`,
       );
     }
 
@@ -677,11 +680,10 @@ export class SshRemoteResolver {
     }
     const startCmd = startParts.join(" ");
 
-    // Forward proxy env to the remote server.
+    // Forward proxy env to the remote server via process env (not sh -c argv)
+    // so credentials in proxy URLs are never exposed in /proc/<pid>/cmdline.
     const proxyEnv = collectProxyEnv();
-    const envExports = Object.entries(proxyEnv)
-      .map(([k, v]) => `export ${k}=${shellQuote(v)}`)
-      .join("; ");
+    const hasProxyEnv = Object.keys(proxyEnv).length > 0;
 
     // Start the wrapper in the background. It backgrounds the server
     // (nohup so it survives), watches the log, and writes the port to
@@ -695,13 +697,15 @@ export class SshRemoteResolver {
     // guarantees waitForFile blocks until the new wrapper writes the
     // current server's port.
     await conn.exec(`rm -f ${shellQuote(readyFile)}`);
-    const cmd =
-      `${envExports ? envExports + "; " : ""}` +
-      `nohup ${sh} ${shellQuote(wrapperRemote)} ${shellQuote(toolsDir)} ${shellQuote(startCmd)} ${shellQuote(logFile)} ${shellQuote(readyFile)} > /dev/null 2>&1 &`;
+    const cmd = `nohup ${sh} ${shellQuote(wrapperRemote)} ${shellQuote(toolsDir)} ${shellQuote(startCmd)} ${shellQuote(logFile)} ${shellQuote(readyFile)} > /dev/null 2>&1 &`;
 
     const logStartCmd = startCmd.replace(tokenFile, `${remoteDirName}/conn-token-<hash>`);
     this.logger.info(`[resolve] starting server (session): ${logStartCmd}`);
-    await conn.exec(cmd);
+    if (hasProxyEnv) {
+      await transportClient.exec("sh", ["-c", cmd], { env: proxyEnv });
+    } else {
+      await conn.exec(cmd);
+    }
 
     // Wait for the ready file via the Go transport's `waitForFile` op.
     // The transport is up by this point (onProbed threw if it failed to
@@ -971,6 +975,15 @@ export class SshRemoteResolver {
       );
     }
 
+    // Protocol version mismatch (e.g. older transport from before an upgrade):
+    // reap the old pid and ship a fresh transport binary cleanly.
+    if (meta.protoVersion !== TRANSPORT_PROTO_VERSION) {
+      if (meta.pid > 0) {
+        await this.killStaleTransportPid(conn, meta.pid);
+      }
+      return null;
+    }
+
     const alive = await probeTransportAlive(socksPort, meta.port, meta.token);
     if (!alive) {
       // Dead transport: reap the pid so the binary doesn't race the new
@@ -1015,8 +1028,16 @@ export class SshRemoteResolver {
     const enabled = config.get<boolean>("askpass", true);
     if (!enabled) return undefined;
 
+    const { sshPath } = sshSettings();
+    const allowPassphraseCache = isOpenSshAtLeast(
+      getOpenSshVersion(sshPath ?? "ssh"),
+      8,
+      5,
+    );
+
     const server = new AskpassServer(this.logger, {
       scope,
+      allowPassphraseCache,
       showPrompt: (prompt, errorMessage) =>
         vscode.window.showInputBox({
           password: true,
@@ -1024,9 +1045,60 @@ export class SshRemoteResolver {
           title: "Zygos SSH Authentication",
           ignoreFocusOut: true,
         }),
+      showConfirm: async (prompt) => {
+        const choice = await vscode.window.showWarningMessage(
+          prompt,
+          { modal: true },
+          "Yes",
+          "No",
+        );
+        return choice === "Yes";
+      },
     });
     await server.start();
     return server;
+  }
+
+  /**
+   * Decide whether to forward local IDE auth files to `hostKey`.
+   * Supports `"prompt"` (default, asks once per host and remembers in globalState),
+   * `"always"` / `true`, and `"never"` / `false`.
+   */
+  private async shouldForwardAuthToken(
+    hostKey: string,
+    platform: PlatformAdapter,
+  ): Promise<boolean> {
+    if (!platform.readAuthFiles) return false;
+    const setting = vscode.workspace
+      .getConfiguration("zygos")
+      .get<string | boolean>("forwardAuthToken", "prompt");
+    if (setting === true || setting === "always") return true;
+    if (setting === false || setting === "never") return false;
+
+    const files = platform.readAuthFiles();
+    if (files.length === 0) return false;
+
+    const stateKey = "zygos.forwardAuthTokenHosts";
+    const remembered =
+      this.globalState?.get<Record<string, "allow" | "deny">>(stateKey) ?? {};
+    if (remembered[hostKey] === "allow") return true;
+    if (remembered[hostKey] === "deny") return false;
+
+    const choice = await vscode.window.showInformationMessage(
+      `Copy your ${platform.name} sign-in credentials (${files.map((f) => f.path).join(", ")}) to ${hostKey}? ` +
+        `These files persist on the remote host after disconnect.`,
+      { modal: true },
+      "Allow for This Host",
+      "Deny for This Host",
+    );
+    const decision = choice === "Allow for This Host" ? "allow" : "deny";
+    if (this.globalState && choice !== undefined) {
+      await this.globalState.update(stateKey, {
+        ...remembered,
+        [hostKey]: decision,
+      });
+    }
+    return decision === "allow";
   }
 
   /**
@@ -1053,7 +1125,7 @@ export class SshRemoteResolver {
     const scriptsDir = `${this.extensionPath}/scripts/askpass`;
     const script =
       process.platform === "win32"
-        ? `${scriptsDir}/askpass.cmd`
+        ? `${scriptsDir}/askpass-preload.mjs`
         : `${scriptsDir}/askpass.sh`;
     const main = `${scriptsDir}/askpass-main.js`;
     const nodePath = process.execPath;
@@ -1689,7 +1761,7 @@ function sleep(ms: number): Promise<void> {
  *  atomically (temp + rename) at startup with {port, pid, token}. */
 function parseMetaFile(
   stdout: string,
-): { port: number; pid: number; token: string } | null {
+): { port: number; pid: number; token: string; protoVersion?: number } | null {
   const trimmed = stdout.trim();
   if (!trimmed) return null;
   try {
@@ -1697,6 +1769,7 @@ function parseMetaFile(
       port?: number;
       pid?: number;
       token?: string;
+      protoVersion?: number;
     };
     if (
       typeof meta.port !== "number" ||
@@ -1705,7 +1778,12 @@ function parseMetaFile(
     ) {
       return null;
     }
-    return { port: meta.port, pid: meta.pid, token: meta.token };
+    return {
+      port: meta.port,
+      pid: meta.pid,
+      token: meta.token,
+      protoVersion: typeof meta.protoVersion === "number" ? meta.protoVersion : undefined,
+    };
   } catch {
     return null;
   }
@@ -1759,6 +1837,7 @@ export function registerResolver(
     undefined,
     context.workspaceState,
     sshSessionDeps,
+    context.globalState,
   );
 
   // Register the resolver for the prefixes zygos is allowed to own. The

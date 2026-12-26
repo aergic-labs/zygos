@@ -22,8 +22,10 @@ export interface SshDestination {
   readonly port?: number;
 }
 
-/** Control characters, whitespace, or DEL. */
-function hasUnsafeChars(s: string): boolean {
+/** Control characters, whitespace, DEL, or shell metacharacters. */
+const SHELL_META_RE = /[`$;&|(){}<>'"*?!#^]/;
+
+function hasControlOrSpace(s: string): boolean {
   for (const ch of s) {
     const code = ch.codePointAt(0) ?? 0;
     if (code < 0x20 || code === 0x7f || /\s/.test(ch)) return true;
@@ -31,19 +33,39 @@ function hasUnsafeChars(s: string): boolean {
   return false;
 }
 
+/** Valid IPv6 literal with optional zone ID (bracketed or unbracketed). */
+const IPV6_WITH_ZONE_RE =
+  /^(?:\[[0-9a-fA-F:.]+%[A-Za-z0-9._-]+\]|[0-9a-fA-F:.]+%[A-Za-z0-9._-]+)$/;
+
+function isUnsafeHost(host: string): boolean {
+  if (hasControlOrSpace(host) || SHELL_META_RE.test(host) || host.includes("\\")) {
+    return true;
+  }
+  if (host.includes("%") && !IPV6_WITH_ZONE_RE.test(host)) {
+    return true;
+  }
+  return false;
+}
+
+function isUnsafeUser(user: string): boolean {
+  // Allow backslash for Windows AD DOMAIN\user; reject % and shell metachars.
+  return hasControlOrSpace(user) || SHELL_META_RE.test(user) || user.includes("%");
+}
+
 /**
- * Reject destinations ssh would read as options, or that break argv framing.
+ * Reject destinations ssh would read as options, or that break argv framing
+ * or shell-expand in older OpenSSH ProxyCommand/Match exec (%h/%r).
  * Applied on every parse/decode and again before spawning ssh.
  */
 export function validateSshDestination(d: SshDestination): SshDestination {
   if (!d.host) {
     throw new Error("Invalid SSH destination: empty host");
   }
-  if (d.host.startsWith("-") || hasUnsafeChars(d.host)) {
+  if (d.host.startsWith("-") || isUnsafeHost(d.host)) {
     throw new Error(`Invalid SSH host: "${d.host}"`);
   }
   if (d.user !== undefined) {
-    if (!d.user || d.user.startsWith("-") || hasUnsafeChars(d.user)) {
+    if (!d.user || d.user.startsWith("-") || isUnsafeUser(d.user)) {
       throw new Error(`Invalid SSH user: "${d.user}"`);
     }
   }

@@ -50,21 +50,24 @@ export async function copyAuthFiles(
     return;
   }
 
-  // Remote sh script: read path/b64 pairs from stdin, write each via
-  // temp+mv (atomic, non-fatal). Blank line terminates the auth section.
-  // All paths are shell-quoted; file contents never reach argv (they
-  // arrive on stdin as base64, decoded on the remote).
+  // Remote sh script: set umask 077 before creating dirs/temp files so
+  // credentials are never briefly world-readable. Read path/b64 pairs from
+  // stdin and write each via temp+mv (atomic, non-fatal).
   const script = `
+umask 077
 while IFS= read -r AUTH_PATH; do
   [ -z "$AUTH_PATH" ] && break
   IFS= read -r AUTH_B64
   DEST="$HOME/$AUTH_PATH"
   DIR=$(dirname "$DEST")
   mkdir -p "$DIR" 2>/dev/null || true
-  TMP="$DIR/.auth.$$"
+  chmod 700 "$DIR" 2>/dev/null || true
+  TMP=$(mktemp "$DIR/.auth.XXXXXX" 2>/dev/null || printf '%s/.auth.%s' "$DIR" "$$")
   if printf '%s' "$AUTH_B64" | base64 -d > "$TMP" 2>/dev/null; then
     chmod 600 "$TMP" 2>/dev/null || true
     mv -f "$TMP" "$DEST" 2>/dev/null || rm -f "$TMP" 2>/dev/null
+  else
+    rm -f "$TMP" 2>/dev/null || true
   fi
 done
 `;

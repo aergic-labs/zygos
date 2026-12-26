@@ -208,7 +208,14 @@ export namespace window {
 
   export async function showWarningMessage(
     _message: string,
-    ..._buttons: string[]
+    ..._buttons: unknown[]
+  ): Promise<string | undefined> {
+    return undefined;
+  }
+
+  export async function showInformationMessage(
+    _message: string,
+    ..._buttons: unknown[]
   ): Promise<string | undefined> {
     return undefined;
   }

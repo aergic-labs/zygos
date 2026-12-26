@@ -29,6 +29,8 @@ import { detectPlatform, getProductInfo } from "../platform";
 import { buildServerDownloadUrl, downloadUrlLogMessage } from "../remote/url";
 import { REMOTE_DIR_NAME } from "../remote/busybox";
 import { AskpassServer } from "../ssh/askpassServer";
+import { buildAskpassEnv } from "../ssh/askpassEnv";
+import { getOpenSshVersion, isOpenSshAtLeast } from "../ssh/sshVersion";
 import type {
   FolderDescriptor,
   FolderHistoryManager,
@@ -298,10 +300,16 @@ async function buildSshTerminalOptions(
 
   // Best-effort askpass: if the server fails to start, fall back to
   // terminal prompts rather than blocking the command.
+  const allowPassphraseCache = isOpenSshAtLeast(
+    getOpenSshVersion(sshPath ?? "ssh"),
+    8,
+    5,
+  );
   let server: AskpassServer | undefined;
   try {
     server = new AskpassServer(logger, {
       scope: alias,
+      allowPassphraseCache,
       showPrompt: (prompt, errorMessage) =>
         vscode.window.showInputBox({
           password: true,
@@ -309,6 +317,15 @@ async function buildSshTerminalOptions(
           title: "Zygos SSH Authentication",
           ignoreFocusOut: true,
         }),
+      showConfirm: async (prompt) => {
+        const choice = await vscode.window.showWarningMessage(
+          prompt,
+          { modal: true },
+          "Yes",
+          "No",
+        );
+        return choice === "Yes";
+      },
     });
     await server.start();
   } catch (err) {
@@ -320,28 +337,21 @@ async function buildSshTerminalOptions(
   const scriptsDir = path.join(context.extensionPath, "scripts", "askpass");
   const script =
     process.platform === "win32"
-      ? path.join(scriptsDir, "askpass.cmd")
+      ? path.join(scriptsDir, "askpass-preload.mjs")
       : path.join(scriptsDir, "askpass.sh");
   const main = path.join(scriptsDir, "askpass-main.js");
-  const nodePath = process.execPath;
-  const env: Record<string, string> = {
-    SSH_ASKPASS: script,
-    SSH_ASKPASS_REQUIRE: "force",
-    // AERGIC_SSH_ASKPASS_NODE is the IDE's Electron binary; the askpass
-    // helper is a Node script, so run the binary as Node.
-    ELECTRON_RUN_AS_NODE: "1",
-    AERGIC_SSH_ASKPASS_HANDLE: server.handle,
-    AERGIC_SSH_ASKPASS_TOKEN: server.token,
-    AERGIC_SSH_ASKPASS_NODE: nodePath,
-    AERGIC_SSH_ASKPASS_MAIN: main,
-  };
-  // ssh checks DISPLAY before calling askpass. Fill it only when unset so
-  // X11 forwarding keeps the real display.
-  if (!process.env.DISPLAY) env.DISPLAY = "zygos";
+  const launch = buildAskpassEnv({
+    handle: server.handle,
+    token: server.token,
+    nodePath: process.execPath,
+    askpassScript: script,
+    askpassMain: main,
+    sshPath,
+  });
   return {
     sshPath: sshPath ?? "ssh",
-    sshArgs,
-    env,
+    sshArgs: [...launch.extraSshArgs, ...sshArgs],
+    env: launch.env,
     onClose: () => server!.stop(),
   };
 }

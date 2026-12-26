@@ -287,6 +287,7 @@ export function writePersistenceFile(state: ServerState): void {
     socksPort: state.socksPort,
     startupTime: state.startupTime,
     sshSessionProtocolVersion: SSH_SESSION_PROTOCOL_VERSION,
+    sessionKey: state.config.sessionKey,
   };
   try {
     fs.writeFileSync(state.config.dataFilePath, JSON.stringify(record));

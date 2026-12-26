@@ -76,9 +76,24 @@ export class Logger {
     if (this.logDirReady) return;
     this.logDirReady = true;
     try {
-      fs.mkdirSync(path.dirname(this.logPath), { recursive: true });
+      fs.mkdirSync(path.dirname(this.logPath), { recursive: true, mode: 0o700 });
+      if (process.platform !== "win32") {
+        try { fs.chmodSync(path.dirname(this.logPath), 0o700); } catch { /* best effort */ }
+      }
     } catch {
       // Best effort; the append below will fail the same way.
+    }
+  }
+
+  private writeLogLine(line: string): void {
+    this.ensureLogDir();
+    try {
+      fs.appendFileSync(this.logPath, line + "\n", { mode: 0o600 });
+      if (process.platform !== "win32") {
+        try { fs.chmodSync(this.logPath, 0o600); } catch { /* best effort */ }
+      }
+    } catch {
+      /* best effort */
     }
   }
 
@@ -86,8 +101,7 @@ export class Logger {
     const line = `[${new Date().toISOString()}] [${level}] ${msg}`;
     this.channel.appendLine(line);
     if (this.fileLogging) {
-      this.ensureLogDir();
-      try { fs.appendFileSync(this.logPath, line + "\n"); } catch { /* best effort */ }
+      this.writeLogLine(line);
     }
   }
 
@@ -115,8 +129,7 @@ export class Logger {
   raw(line: string): void {
     this.channel.appendLine(line);
     if (this.fileLogging) {
-      this.ensureLogDir();
-      try { fs.appendFileSync(this.logPath, line + "\n"); } catch { /* best effort */ }
+      this.writeLogLine(line);
     }
   }
 
@@ -125,8 +138,7 @@ export class Logger {
     for (const line of lines) {
       this.channel.appendLine(line);
       if (this.fileLogging) {
-        this.ensureLogDir();
-        try { fs.appendFileSync(this.logPath, line + "\n"); } catch { /* best effort */ }
+        this.writeLogLine(line);
       }
     }
     this.channel.show();

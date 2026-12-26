@@ -145,4 +145,27 @@ describe("authority encode/decode", () => {
     expect(parseAuthority("wsl+Ubuntu")).not.toBeNull(); // has a +
     expect(parseAuthority("plainhost")).toBeNull(); // no +
   });
+
+  it("rejects shell metacharacters in host and user (L8)", () => {
+    for (const bad of ["host;id", "host`id`", "host$(id)", "host|cat", "host&id", "host$x", "host'a", 'host"a']) {
+      expect(() => parseSshDestination(bad)).toThrow(/Invalid SSH host/);
+      expect(() => parseSshDestination(`${bad}@example.com`)).toThrow(/Invalid SSH user/);
+    }
+    expect(() => parseSshDestination("host\\evil")).toThrow(/Invalid SSH host/);
+    expect(() => parseSshDestination("host%h")).toThrow(/Invalid SSH host/);
+    expect(() => parseSshDestination("user%r@example.com")).toThrow(/Invalid SSH user/);
+  });
+
+  it("allows Windows DOMAIN\\user and IPv6 zone IDs (L8)", () => {
+    expect(parseSshDestination("CORP\\alice@example.com")).toEqual({
+      user: "CORP\\alice",
+      host: "example.com",
+      port: undefined,
+    });
+    expect(parseSshDestination("[fe80::1%eth0]:2222")).toEqual({
+      user: undefined,
+      host: "[fe80::1%eth0]",
+      port: 2222,
+    });
+  });
 });
