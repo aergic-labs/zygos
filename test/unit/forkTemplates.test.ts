@@ -11,6 +11,7 @@ describe("FORK_TEMPLATES", () => {
     expect(FORK_TEMPLATES.map((t) => t.id)).toEqual([
       "vscodium",
       "vscode-oss",
+      "cursor",
       "kiro",
       "trae-us",
       "trae-sg",
