@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0] - 2026-12-26
 
 ### Added
 
@@ -475,7 +475,8 @@
   `zygos.defaultExtensions`, `zygos.httpProxy`, `zygos.httpsProxy`,
   `zygos.serverDownload`.
 
-[Unreleased]: https://github.com/aergic-labs/zygos/compare/v0.10.6...HEAD
+[Unreleased]: https://github.com/aergic-labs/zygos/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/aergic-labs/zygos/compare/v0.10.6...v0.11.0
 [0.10.6]: https://github.com/aergic-labs/zygos/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/aergic-labs/zygos/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/aergic-labs/zygos/compare/v0.10.3...v0.10.4
