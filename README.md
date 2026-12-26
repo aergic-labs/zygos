@@ -21,11 +21,15 @@ OpenSSH.
 - **`resolveExecServer`** - modern resolver API. Devcontainer extensions
   (artizo) chain cleanly without sideload hacks.
 - **Managed SOCKS transport** - `ssh -D` SOCKS5 + `ManagedMessagePassing`,
-  no port forwarding to manage.
+  no port forwarding to manage. On shared client machines, note that OpenSSH's
+  loopback SOCKS5 listener has no local authentication (remote transport and
+  editor server endpoints still require their own per-session secrets).
 - **Auto-detected server download** - reads `product.json` to build the
   correct server tarball URL per fork. Server tarballs are checksum-verified
-  before extraction. A configuration wizard lets you override with a custom
-  template and test it before applying.
+  before extraction when the fork publishes checksums (SHA-256 for VSCodium,
+  code-oss, and Devin; MD5 for Trae and Qoder; Kiro, Antigravity, and IBM Bob
+  do not publish upstream checksums). A configuration wizard lets you override
+  with a custom template and test it before applying.
 - **Server bootstrap** - vendored busybox provides a known POSIX env on
   the remote, verified against pinned SHA256 with provenance manifest;
   server tarball streamed client-side over stdin.
@@ -65,7 +69,7 @@ from scratch.
 End users:
 
 - A supported editor (see above)
-- An `ssh` binary on your PATH (OpenSSH 8+ recommended)
+- An `ssh` binary on your PATH (OpenSSH 8.5+ recommended)
 
 Building from source also requires:
 
@@ -157,6 +161,7 @@ cached sessions and transports so the next connect starts fresh.
 | `zygos.defaultExtensions` | `[]` | Extension IDs to install on every SSH host. |
 | `zygos.httpProxy` | `""` | HTTP proxy URL to forward to the remote server. |
 | `zygos.httpsProxy` | `""` | HTTPS proxy URL to forward to the remote server. |
+| `zygos.forwardAuthToken` | `"prompt"` | Copy local IDE sign-in credentials (Kiro `~/.aws/sso/cache/kiro-auth-token.json` and client registration) to remote hosts: `prompt` (ask once per host), `always`, or `never`. Copied files persist on the remote after disconnect; remove them on the remote or set to `never` to revoke. |
 | `zygos.handshakeTimeout` | `30` | Total timeout in seconds for the complete connection sequence. |
 | `zygos.tcpTimeout` | `15` | Maximum time in seconds to wait for the initial TCP connection. 0 = system default. |
 | `zygos.sessionKeyRotationDays` | `7` | Days before the persistent connection master key rotates. 0 = never. |

@@ -9,7 +9,7 @@
  */
 
 /** Ssh session protocol version. Bumped on breaking changes to framing or routes. */
-export const SSH_SESSION_PROTOCOL_VERSION = 1;
+export const SSH_SESSION_PROTOCOL_VERSION = 2;
 
 /** Config handed to the server process via stdin (not argv, not env). */
 export interface SshSessionServerConfig {
@@ -32,19 +32,22 @@ export interface SshSessionServerConfig {
   attachedTimeoutMs?: number;
   /** Keepalive ping interval in ms. */
   keepaliveIntervalMs: number;
+  /** Canonical session identity key (destination + port + sshCommand + args). */
+  sessionKey?: string;
   /** Max wait (ms) for the ssh ready handshake. When askpass is active
    *  the caller should floor this to 2min so password entry isn't rushed.
    *  Defaults to 30s for backwards compatibility with older clients. */
   handshakeTimeoutMs?: number;
 }
 
-/** Persistent data file. No secrets. Keyed by destination. */
+/** Persistent data file. No secrets. Keyed by canonical sessionKey. */
 export interface SshSessionPersistenceRecord {
   pid: number;
   ipcHandlePath: string;
   socksPort: number;
   startupTime: number;
   sshSessionProtocolVersion: number;
+  sessionKey?: string;
 }
 
 /** /exec request body. */

@@ -67,11 +67,16 @@ describe("Logger file logging", () => {
     expect(fsMock.mkdirSync).toHaveBeenCalledTimes(1);
     expect(fsMock.mkdirSync).toHaveBeenCalledWith(
       expectedStateDir(),
-      { recursive: true },
+      { recursive: true, mode: 0o700 },
     );
 
     logger.info("second");
     expect(fsMock.mkdirSync).toHaveBeenCalledTimes(1);
     expect(fsMock.appendFileSync).toHaveBeenCalledTimes(2);
+    expect(fsMock.appendFileSync).toHaveBeenCalledWith(
+      expect.stringContaining("zygos.log"),
+      expect.stringContaining("first"),
+      { mode: 0o600 },
+    );
   });
 });

@@ -37,7 +37,7 @@ export interface ChecksumResult {
 }
 
 export interface NoChecksumResult {
-  reason: "no-source" | "fetch-failed" | "parse-failed";
+  reason: "no-source" | "not-found" | "fetch-failed" | "parse-failed";
   detail?: string;
 }
 
@@ -136,8 +136,11 @@ export async function fetchExpectedChecksum(
           return { expectedHash: hash, algo, source: "manifest" };
         }
         logger.info(`[checksum] manifest not available (404/403)`);
+        return { reason: "not-found" };
       } catch (err) {
-        logger.info(`[checksum] manifest fetch failed: ${err}`);
+        const detail = err instanceof Error ? err.message : String(err);
+        logger.info(`[checksum] manifest fetch failed: ${detail}`);
+        return { reason: "fetch-failed", detail };
       }
     }
   } else {
@@ -150,8 +153,11 @@ export async function fetchExpectedChecksum(
           return { expectedHash: hash, algo: info.checksumAlgo, source: "sidecar" };
         }
         logger.info(`[checksum] sidecar not available (404/403)`);
+        return { reason: "not-found" };
       } catch (err) {
-        logger.info(`[checksum] sidecar fetch failed: ${err}`);
+        const detail = err instanceof Error ? err.message : String(err);
+        logger.info(`[checksum] sidecar fetch failed: ${detail}`);
+        return { reason: "fetch-failed", detail };
       }
     }
   }

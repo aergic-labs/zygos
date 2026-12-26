@@ -20,8 +20,47 @@
  */
 
 import * as net from "node:net";
+import * as crypto from "node:crypto";
 import { socks5Connect } from "../net/socks5";
 import type { Logger } from "../common/logger";
+
+/** Wire protocol version. Must match go/tunnel/main.go. */
+export const TRANSPORT_PROTO_VERSION = 2;
+const SERVER_MAC_LABEL = Buffer.from("zygos-srv:", "utf-8");
+const CLIENT_MAC_LABEL = Buffer.from("zygos-cli:", "utf-8");
+
+function computeTransportMac(key: Buffer, label: Buffer, a: Buffer, b: Buffer): Buffer {
+  return crypto.createHmac("sha256", key).update(label).update(a).update(b).digest();
+}
+
+/**
+ * Perform per-connection mutual HMAC-SHA256 authentication over `sock`.
+ * The raw secret never crosses the wire, and the server must prove knowledge
+ * of it before the client sends any proof or request payload.
+ */
+async function authenticateTransportSocket(
+  sock: net.Socket,
+  tokenHex: string,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const key = Buffer.from(tokenHex, "hex");
+  if (key.length !== 32) {
+    throw new TransportError(ST.DENIED, "invalid transport token length");
+  }
+  const clientNonce = crypto.randomBytes(32);
+  sock.write(Buffer.concat([Buffer.from([TRANSPORT_PROTO_VERSION]), clientNonce]));
+
+  const sHello = await readNBytes(sock, 64, timeoutMs);
+  const serverNonce = sHello.subarray(0, 32);
+  const serverMac = sHello.subarray(32, 64);
+  const expectedServerMac = computeTransportMac(key, SERVER_MAC_LABEL, clientNonce, serverNonce);
+  if (!crypto.timingSafeEqual(serverMac, expectedServerMac)) {
+    throw new TransportError(ST.DENIED, "transport server authentication failed");
+  }
+
+  const clientMac = computeTransportMac(key, CLIENT_MAC_LABEL, serverNonce, clientNonce);
+  sock.write(clientMac);
+}
 
 /** Wire op codes. Must match go/tunnel/main.go. */
 const OP = {
@@ -167,14 +206,22 @@ export class TransportClient {
     if (this.heartbeat.unref) this.heartbeat.unref();
   }
 
-  protected connect(): Promise<net.Socket> {
-    if (this.opts.connectFn) return this.opts.connectFn();
-    return socks5Connect(
-      "127.0.0.1",
-      this.opts.socksPort,
-      "127.0.0.1",
-      this.opts.port,
-    );
+  protected async connect(): Promise<net.Socket> {
+    const sock = this.opts.connectFn
+      ? await this.opts.connectFn()
+      : await socks5Connect(
+          "127.0.0.1",
+          this.opts.socksPort,
+          "127.0.0.1",
+          this.opts.port,
+        );
+    try {
+      await authenticateTransportSocket(sock, this.opts.token);
+      return sock;
+    } catch (err) {
+      sock.destroy();
+      throw err;
+    }
   }
 
   protected writeHeader(sock: net.Socket, op: number, args: unknown): void {
@@ -183,7 +230,6 @@ export class TransportClient {
     hdr[0] = op;
     hdr[1] = 0;
     hdr.writeUInt32BE(argsBuf.length, 2);
-    sock.write(Buffer.from(this.opts.token, "hex"));
     sock.write(hdr);
     sock.write(argsBuf);
   }
@@ -747,13 +793,11 @@ export async function probeTransportAlive(
       port,
       timeoutMs,
     );
-    const tokBuf = Buffer.from(token, "hex");
-    if (tokBuf.length !== 32) return false;
+    await authenticateTransportSocket(sock, token, timeoutMs);
     const hdr = Buffer.alloc(6);
     hdr[0] = OP.HEALTH;
     hdr[1] = 0;
     hdr.writeUInt32BE(0, 2);
-    sock.write(tokBuf);
     sock.write(hdr);
     const resp = await readNBytes(sock, 5, timeoutMs);
     return resp[0] === ST.OK;

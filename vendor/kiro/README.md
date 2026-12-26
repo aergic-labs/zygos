@@ -11,7 +11,7 @@ Built for [Kiro](https://kiro.dev).
 ## Requirements
 
 - [Kiro](https://kiro.dev)
-- An `ssh` binary on your PATH (OpenSSH 8+ recommended).
+- An `ssh` binary on your PATH (OpenSSH 8.5+ recommended).
 
 Everything else is bundled with the extension.
 

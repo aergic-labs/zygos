@@ -28,6 +28,8 @@ import type { Logger } from "../common/logger";
 
 /** Subdirectory under $HOME for the vendored toolset. */
 export const REMOTE_DIR_NAME = ".ssh-remote";
+/** Must match packageVersion in tools/busybox/checksums.json. */
+const BUNDLED_BUSYBOX_VERSION = "1.37.0-r35";
 /** Full path to the busybox tools dir on the remote. */
 export function remoteToolsDir(home: string): string {
   return `${home}/${REMOTE_DIR_NAME}/bin`;
@@ -163,8 +165,8 @@ export async function probeRemote(
 ): Promise<RemoteProbe> {
   const marker = `ZYPROBE-${crypto.randomBytes(8).toString("hex")}`;
 
-  // Probe script: detect HOME, arch, busybox, and existing install in one
-  // call. Values are embedded directly (they're constants/hex, no user
+  // Probe script: detect HOME, arch, busybox (at current version), and existing
+  // install in one call. Values are embedded directly (constants/hex, no user
   // input). The marker is passed as $1 so the script stays single-quote-free,
   // keeping the outer shellQuote clean (no nested quoting).
   //
@@ -173,7 +175,7 @@ export async function probeRemote(
   const script =
     `h=$(printenv HOME); ` +
     `a=$(uname -m); ` +
-    `b=no; [ -x "$h/${REMOTE_DIR_NAME}/bin/sh" ] && b=yes; ` +
+    `b=no; [ -x "$h/${REMOTE_DIR_NAME}/bin/sh" ] && [ "$(cat "$h/${REMOTE_DIR_NAME}/bin/.bb-version" 2>/dev/null)" = "${BUNDLED_BUSYBOX_VERSION}" ] && b=yes; ` +
     `i=no; [ -f "$h/${serverDataFolderName}/bin/${commit}/node" ] && i=yes; ` +
     `printf "%s\n" "$1"; ` +
     `printf "%s\n" "$h" "$a" "$b" "$i"`;
@@ -254,14 +256,16 @@ export async function bootstrapBusybox(
 
   // Pass toolsDir as $1 and bbPath as $2 so the script stays
   // single-quote-free, keeping the outer shellQuote clean (no nested
-  // quoting). Run under /bin/sh so the bootstrap chain runs regardless of
-  // the remote login shell (e.g. fish).
+  // quoting). Write to a temp path and mv -f atomically so upgrading an
+  // in-use busybox binary never hits ETXTBSY.
   const script =
     `mkdir -p "$1" && ` +
-    `cat > "$2" && ` +
-    `chmod +x "$2" && ` +
-    `"$2" true && ` +
-    `"$2" --install -s "$1"`;
+    `cat > "$2.tmp.$$" && ` +
+    `chmod +x "$2.tmp.$$" && ` +
+    `"$2.tmp.$$" true && ` +
+    `mv -f "$2.tmp.$$" "$2" && ` +
+    `"$2" --install -s "$1" && ` +
+    `printf "%s" "${BUNDLED_BUSYBOX_VERSION}" > "$1/.bb-version"`;
 
   logger.info(`[busybox] streaming binary + bootstrap in one call...`);
   const result = await conn.execWithStdin(

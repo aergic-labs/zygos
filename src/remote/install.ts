@@ -25,7 +25,12 @@ import type { ISshConnection } from "../ssh/connection";
 import type { Logger } from "../common/logger";
 import type { PlatformAdapter, ProductInfo } from "../platform/types";
 import { buildServerDownloadUrl, downloadUrlLogMessage } from "./url";
-import { downloadToBuffer, type DownloadProgressFn } from "./download";
+import {
+  downloadToBuffer,
+  putDownloadCache,
+  evictDownloadCache,
+  type DownloadProgressFn,
+} from "./download";
 import { fetchExpectedChecksum, verifyHash, computeHash } from "./checksum";
 import {
   bootstrapBusybox,
@@ -126,10 +131,14 @@ export async function ensureServerInstalled(
   }
 
   // --- 3. Download tarball (client-side) ---
+  // Defer cache write until checksum verification succeeds so rejected bytes
+  // are never persisted in cacache.
   const { url, type } = await buildServerDownloadUrl(productInfo, adapter, os, probe.arch);
   logger.info(downloadUrlLogMessage(adapter, type));
   logger.info(`[install] downloading server from ${url}...`);
-  const tarball = await downloadToBuffer(url, options?.onDownloadProgress);
+  const tarball = await downloadToBuffer(url, options?.onDownloadProgress, {
+    skipCacheWrite: productInfo.verifyChecksum,
+  });
   logger.info(`[install] downloaded ${tarball.length} bytes`);
 
   // --- 3b. Verify checksum (client-side, before extraction) ---
@@ -150,6 +159,7 @@ export async function ensureServerInstalled(
     if ("expectedHash" in result) {
       const ok = verifyHash(tarball, result.expectedHash, result.algo);
       if (!ok) {
+        await evictDownloadCache(url);
         const actual = computeHash(tarball, result.algo);
         throw new Error(
           `Server tarball checksum mismatch (${result.source}, ${result.algo}).\n` +
@@ -159,6 +169,12 @@ export async function ensureServerInstalled(
         );
       }
       logger.info(`[install] checksum verified (${result.algo}, ${result.source})`);
+      await putDownloadCache(url, tarball);
+    } else if (result.reason === "fetch-failed") {
+      throw new Error(
+        `Failed to fetch expected server tarball checksum (${result.detail ?? "network error"}). ` +
+          `Aborting installation rather than skipping verification.`,
+      );
     } else {
       const policy = productInfo.onNoChecksum;
       if (policy === "abort") {
@@ -172,6 +188,7 @@ export async function ensureServerInstalled(
           `[install] warning: no checksum available (${result.reason}), proceeding without checksum verification`,
         );
       }
+      await putDownloadCache(url, tarball);
     }
   } else {
     logger.info(`[install] checksum verification disabled by setting`);

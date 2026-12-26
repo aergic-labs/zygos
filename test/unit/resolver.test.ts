@@ -54,6 +54,7 @@ vi.mock("../../src/transport/client", () => ({
   // TransportClient is only used as a type annotation in the resolver;
   // a bare class stub is enough at runtime.
   TransportClient: class {},
+  TRANSPORT_PROTO_VERSION: 2,
   probeTransportAlive: (
     socksPort: number,
     port: number,
@@ -239,7 +240,7 @@ function configureForSession(fake: MockSshConnection): void {
   fake.setProbeResponse("/home/testuser", "x86_64", "yes", "yes");
   fake.setResponse(
     "tunnel-meta.json",
-    ok(JSON.stringify({ port: 4242, pid: 0, token: "a".repeat(64) })),
+    ok(JSON.stringify({ port: 4242, pid: 0, token: "a".repeat(64), protoVersion: 2 })),
   );
   fake.setResponse("conn-token", ok("a".repeat(32) + "\n"));
 }
@@ -333,15 +334,42 @@ describe("auth file forwarding setting (session path)", () => {
     resolver.dispose();
   });
 
-  it("forwards auth files by default", async () => {
-    await resolver.resolve(authority("10.0.0.201"), { resolveAttempt: 1 });
-    expect(copyAuthFilesMock).toHaveBeenCalledTimes(1);
+  it("skips forwarding by default when prompt is not approved (M3)", async () => {
+    mockAdapter.readAuthFiles = (() => [
+      { path: ".aws/sso/cache/kiro-auth-token.json", content: "{}" },
+    ]) as any;
+    try {
+      await resolver.resolve(authority("10.0.0.201"), { resolveAttempt: 1 });
+      expect(copyAuthFilesMock).not.toHaveBeenCalled();
+    } finally {
+      mockAdapter.readAuthFiles = undefined;
+    }
+  });
+
+  it("forwards auth files when zygos.forwardAuthToken is always or true", async () => {
+    mockAdapter.readAuthFiles = (() => [
+      { path: ".aws/sso/cache/kiro-auth-token.json", content: "{}" },
+    ]) as any;
+    try {
+      setConfig("zygos.forwardAuthToken", "always");
+      await resolver.resolve(authority("10.0.0.201"), { resolveAttempt: 1 });
+      expect(copyAuthFilesMock).toHaveBeenCalledTimes(1);
+    } finally {
+      mockAdapter.readAuthFiles = undefined;
+    }
   });
 
   it("skips forwarding when zygos.forwardAuthToken is off", async () => {
-    setConfig("zygos.forwardAuthToken", false);
-    await resolver.resolve(authority("10.0.0.202"), { resolveAttempt: 1 });
-    expect(copyAuthFilesMock).not.toHaveBeenCalled();
+    mockAdapter.readAuthFiles = (() => [
+      { path: ".aws/sso/cache/kiro-auth-token.json", content: "{}" },
+    ]) as any;
+    try {
+      setConfig("zygos.forwardAuthToken", false);
+      await resolver.resolve(authority("10.0.0.202"), { resolveAttempt: 1 });
+      expect(copyAuthFilesMock).not.toHaveBeenCalled();
+    } finally {
+      mockAdapter.readAuthFiles = undefined;
+    }
   });
 });
 
@@ -859,7 +887,7 @@ describe("SshRemoteResolver shared transport (session path)", () => {
     const tokenHex = "b".repeat(64);
     fake.setResponse(
       "tunnel-meta.json",
-      ok(JSON.stringify({ port: 4242, pid: 1234, token: tokenHex })),
+      ok(JSON.stringify({ port: 4242, pid: 1234, token: tokenHex, protoVersion: 2 })),
     );
     probeTransportAliveMock.mockResolvedValue(true);
 
@@ -892,7 +920,7 @@ describe("SshRemoteResolver shared transport (session path)", () => {
     const tokenHex = "c".repeat(64);
     fake.setResponse(
       "tunnel-meta.json",
-      ok(JSON.stringify({ port: 4242, pid: 1234, token: tokenHex })),
+      ok(JSON.stringify({ port: 4242, pid: 1234, token: tokenHex, protoVersion: 2 })),
     );
     probeTransportAliveMock.mockResolvedValue(false);
 

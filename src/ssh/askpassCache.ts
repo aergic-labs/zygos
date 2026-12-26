@@ -592,17 +592,9 @@ class PersistentAskpassCache {
 
   async clearAll(): Promise<void> {
     if (!this.db) return;
-    const keys: string[] = [];
-    this.db.forEach((key) => { keys.push(key); });
-    const promises = keys.map((key) =>
-      new Promise<void>((resolve, reject) => {
-        this.db!.rm(key, (err?: Error) => {
-          if (err) reject(err);
-          else resolve();
-        });
-      }),
-    );
-    await Promise.all(promises);
+    // Unlink the append-only db file and rotate the master key so no
+    // prior ciphertext rows remain recoverable on disk.
+    await this.rotateMasterKey(Buffer.alloc(0), Date.now());
   }
 
   async dispose(): Promise<void> {

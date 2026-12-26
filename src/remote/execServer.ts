@@ -261,10 +261,18 @@ export class SshExecServer {
     options?: { env?: Record<string, string>; cwd?: string },
   ): Promise<SpawnedCommand> {
     const fullCmd = this.buildCommand(command, args, options);
-    this.logger.info(`[execServer] spawn: ${fullCmd}`);
+    const logCmd = options?.env
+      ? this.buildCommand(command, args, options, true)
+      : fullCmd;
+    this.logger.info(`[execServer] spawn: ${logCmd}`);
 
     if (this.transportClient) {
-      return this.spawnViaTransport(fullCmd, this.transportClient);
+      // Pass options.env via the transport's process env map instead of
+      // interpolating secrets into `sh -c` argv.
+      const cmdWithoutEnv = options?.env
+        ? this.buildCommand(command, args, { cwd: options.cwd })
+        : fullCmd;
+      return this.spawnViaTransport(cmdWithoutEnv, this.transportClient, options?.env);
     }
 
     const child = this.conn.spawnProcess(fullCmd);
@@ -297,8 +305,9 @@ export class SshExecServer {
   private async spawnViaTransport(
     fullCmd: string,
     client: TransportClient,
+    env?: Record<string, string>,
   ): Promise<SpawnedCommand> {
-    const proc = await client.spawn("sh", ["-c", fullCmd]);
+    const proc = await client.spawn("sh", ["-c", fullCmd], env ? { env } : undefined);
     const onExit = proc.onExit.then((e) => ({ status: e.status }));
     // Swallow rejection on the stream end promises so only onExit surfaces it.
     const streamEnd = onExit.then(() => undefined, () => undefined);
@@ -550,6 +559,7 @@ export class SshExecServer {
     command: string,
     args: string[],
     options?: { env?: Record<string, string>; cwd?: string },
+    redactEnv = false,
   ): string {
     const parts: string[] = [];
     if (options?.env) {
@@ -560,7 +570,7 @@ export class SshExecServer {
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
           throw new Error(`Invalid env var name: ${k}`);
         }
-        parts.push(`${k}=${shellQuote(v)}`);
+        parts.push(redactEnv ? `${k}=<redacted>` : `${k}=${shellQuote(v)}`);
       }
     }
     if (options?.cwd) {

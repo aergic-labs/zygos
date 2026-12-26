@@ -66,10 +66,37 @@ export interface SshSessionClientOptions {
   handshakeTimeoutMs?: number;
 }
 
+/**
+ * Canonical session key distinguishing destination, ssh binary, and static
+ * ssh args (including `-p <port>` and `-F <configFile>`), while ignoring the
+ * ephemeral `-D <bind:port>` SOCKS forward so sessions reuse across reloads.
+ */
+export function computeSessionKey(opts: {
+  destination: string;
+  sshCommand: string;
+  sshArgs: string[];
+}): string {
+  const stableArgs: string[] = [];
+  for (let i = 0; i < opts.sshArgs.length; i++) {
+    if (opts.sshArgs[i] === "-D") {
+      i++;
+      continue;
+    }
+    stableArgs.push(opts.sshArgs[i]!);
+  }
+  const digest = crypto
+    .createHash("sha256")
+    .update(JSON.stringify([opts.destination, opts.sshCommand, stableArgs]))
+    .digest("hex")
+    .slice(0, 16);
+  return `${encodeURIComponent(opts.destination)}.${digest}`;
+}
+
 export class SshSessionClient {
   private serverChild: ChildProcess | undefined;
   private ipcHandlePath = "";
   private tokenHex = "";
+  private sessionKey = "";
   private keepaliveTimer: NodeJS.Timeout | undefined;
   private dataFilePath = "";
   private logFilePath = "";
@@ -83,17 +110,15 @@ export class SshSessionClient {
   /** Start the local server and wait for it to be ready. */
   async start(): Promise<void> {
     if (this.started) return;
-    this.dataFilePath = path.join(
-      this.opts.dataDir,
-      `${encodeURIComponent(this.opts.destination)}.json`,
-    );
+    this.sessionKey = computeSessionKey(this.opts);
+    this.dataFilePath = path.join(this.opts.dataDir, `${this.sessionKey}.json`);
 
-    const token = deriveSshSessionToken(this.opts.destination);
+    const token = deriveSshSessionToken(this.sessionKey);
     this.tokenHex = token.toString("hex");
 
     // Assign the log file path before reconnect so the tailer can attach
     // to an existing server's log on reuse.
-    this.logFilePath = path.join(this.opts.dataDir, `${encodeURIComponent(this.opts.destination)}.local-server.log`);
+    this.logFilePath = path.join(this.opts.dataDir, `${this.sessionKey}.local-server.log`);
 
     // Try to reconnect to an existing server via the persistence file.
     const reused = await this.tryReconnect();
@@ -117,6 +142,7 @@ export class SshSessionClient {
       shutdownTimeoutMs: SHUTDOWN_TIMEOUT_MS,
       attachedTimeoutMs: ATTACHED_TIMEOUT_MS,
       keepaliveIntervalMs: KEEPALIVE_INTERVAL_MS,
+      sessionKey: this.sessionKey,
       handshakeTimeoutMs: this.opts.handshakeTimeoutMs,
     };
 
@@ -175,14 +201,23 @@ export class SshSessionClient {
    *  If the probe fails, delete the stale persistence file and return
    *  null so a fresh local server starts. */
   private async tryReconnect(): Promise<StatusResponse | null> {
-    let record: { pid: number; ipcHandlePath: string; socksPort: number };
+    let record: {
+      pid: number;
+      ipcHandlePath: string;
+      socksPort: number;
+      sessionKey?: string;
+    };
     try {
       const raw = fs.readFileSync(this.dataFilePath, "utf-8");
       record = JSON.parse(raw);
     } catch {
       return null;
     }
-    if (!record?.ipcHandlePath || typeof record.socksPort !== "number") {
+    if (
+      !record?.ipcHandlePath ||
+      typeof record.socksPort !== "number" ||
+      record.sessionKey !== this.sessionKey
+    ) {
       return null;
     }
     // Only trust a socket inside a private dir owned by this user: a

@@ -20,6 +20,7 @@ import { SshSessionProcess } from "./process";
 import type { TransportClient } from "../../transport/client";
 import { validateSshDestination } from "../destination";
 import { socksForwardArgs } from "../argv";
+import { buildAskpassEnv } from "../askpassEnv";
 
 export class SshSession implements ISshConnection {
   private client: SshSessionClient | undefined;
@@ -135,18 +136,18 @@ export class SshSession implements ISshConnection {
 
     let sshEnv: Record<string, string> | undefined;
     if (opts.askpass && opts.askpassScript && opts.askpassMain && opts.nodePath) {
-      sshEnv = {
-        SSH_ASKPASS: opts.askpassScript,
-        SSH_ASKPASS_REQUIRE: "force",
-        // AERGIC_SSH_ASKPASS_NODE is the IDE's Electron binary; the
-        // askpass helper is a Node script.
-        ELECTRON_RUN_AS_NODE: "1",
-        AERGIC_SSH_ASKPASS_HANDLE: opts.askpass.handle,
-        AERGIC_SSH_ASKPASS_TOKEN: opts.askpass.token,
-        AERGIC_SSH_ASKPASS_NODE: opts.nodePath,
-        AERGIC_SSH_ASKPASS_MAIN: opts.askpassMain,
-      };
-      if (!process.env.DISPLAY) sshEnv.DISPLAY = "zygos";
+      const launch = buildAskpassEnv({
+        handle: opts.askpass.handle,
+        token: opts.askpass.token,
+        nodePath: opts.nodePath,
+        askpassScript: opts.askpassScript,
+        askpassMain: opts.askpassMain,
+        sshPath: opts.sshPath,
+      });
+      sshEnv = launch.env;
+      if (launch.extraSshArgs.length) {
+        sshArgs.push(...launch.extraSshArgs);
+      }
     }
 
     return { sshArgs, sshEnv };

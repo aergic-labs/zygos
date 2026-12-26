@@ -53,6 +53,15 @@ func TestHandleConnBadTokenDoesNotTouchIdleTimer(t *testing.T) {
 		close(done)
 	}()
 
+	cHello := append([]byte{protoVersion}, make([]byte, tokenLen)...)
+	if _, err := client.Write(cHello); err != nil {
+		t.Fatal(err)
+	}
+	sHello := make([]byte, tokenLen*2)
+	if _, err := io.ReadFull(client, sHello); err != nil {
+		t.Fatal(err)
+	}
+	// Wrong client MAC.
 	if _, err := client.Write(make([]byte, tokenLen)); err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +85,25 @@ func TestHandleConnGoodTokenTouchesIdleTimer(t *testing.T) {
 		close(done)
 	}()
 
-	// Token, then a 6-byte request header with an unknown op and no args.
-	req := append(append([]byte{}, tok...), 0xff, 0, 0, 0, 0, 0)
+	clientNonce := bytes.Repeat([]byte{0x11}, tokenLen)
+	cHello := append([]byte{protoVersion}, clientNonce...)
+	if _, err := client.Write(cHello); err != nil {
+		t.Fatal(err)
+	}
+	sHello := make([]byte, tokenLen*2)
+	if _, err := io.ReadFull(client, sHello); err != nil {
+		t.Fatalf("read sHello: %v", err)
+	}
+	serverNonce := sHello[:tokenLen]
+	serverMac := sHello[tokenLen:]
+	expectedServerMac := computeMAC(tok, serverMacLabel, clientNonce, serverNonce)
+	if !bytes.Equal(serverMac, expectedServerMac) {
+		t.Fatal("serverMac mismatch")
+	}
+	clientMac := computeMAC(tok, clientMacLabel, serverNonce, clientNonce)
+
+	// Client MAC, then a 6-byte request header with an unknown op and no args.
+	req := append(append([]byte{}, clientMac...), 0xff, 0, 0, 0, 0, 0)
 	if _, err := client.Write(req); err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +131,18 @@ func TestHandleConnRejectsOversizedArgLen(t *testing.T) {
 		close(done)
 	}()
 
+	clientNonce := bytes.Repeat([]byte{0x22}, tokenLen)
+	if _, err := client.Write(append([]byte{protoVersion}, clientNonce...)); err != nil {
+		t.Fatal(err)
+	}
+	sHello := make([]byte, tokenLen*2)
+	if _, err := io.ReadFull(client, sHello); err != nil {
+		t.Fatalf("read sHello: %v", err)
+	}
+	clientMac := computeMAC(tok, clientMacLabel, sHello[:tokenLen], clientNonce)
+
 	req := make([]byte, tokenLen+6)
-	copy(req, tok)
+	copy(req, clientMac)
 	req[tokenLen] = opHealth
 	binary.BigEndian.PutUint32(req[tokenLen+2:], maxArgLen+1)
 	if _, err := client.Write(req); err != nil {

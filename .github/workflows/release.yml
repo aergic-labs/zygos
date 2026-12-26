@@ -4,27 +4,49 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: release-main
   cancel-in-progress: false
 
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go/tunnel/go.mod
+          cache: false
+      - run: npm ci
+      - run: make check
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      skip: ${{ steps.version.outputs.skip }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go/tunnel/go.mod
           cache: false
@@ -43,11 +65,13 @@ jobs:
       - name: Build VSIXs
         if: steps.version.outputs.skip != 'true'
         run: make package
-      - name: Publish to Open VSX
+      - name: Upload VSIX artifacts
         if: steps.version.outputs.skip != 'true'
-        run: |
-          npx --yes ovsx@1.5.0 publish zygos-kiro-*.vsix --trusted-publishing
-          npx --yes ovsx@1.5.0 publish zygos-vscodium-*.vsix --trusted-publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-vsix
+          path: zygos-*.vsix
+          retention-days: 1
       - name: Create GitHub Release
         if: steps.version.outputs.skip != 'true'
         env:
@@ -60,3 +84,28 @@ jobs:
           else
             gh release create "$TAG" zygos-*.vsix --title "zygos $TAG" --notes-file "$NOTES_FILE" --target "$(git rev-parse HEAD)"
           fi
+
+  publish-openvsx:
+    needs: release
+    if: needs.release.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Download VSIX artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-vsix
+      - name: Install lockfile-pinned ovsx without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Publish to Open VSX
+        run: |
+          ./node_modules/.bin/ovsx publish zygos-kiro-*.vsix --trusted-publishing
+          ./node_modules/.bin/ovsx publish zygos-vscodium-*.vsix --trusted-publishing

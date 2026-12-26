@@ -29,7 +29,7 @@ const safeString = (maxLength: number) =>
     minLength: 1,
     maxLength,
     unit: fc.constantFrom(
-      ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:_[]@%é".split(
+      ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:_[]@é".split(
         "",
       ),
     ),

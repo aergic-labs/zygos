@@ -59,7 +59,8 @@ client.on("connect", () => {
   // The token authenticates this client to the extension host. It's passed
   // via env (not argv) so it never appears in the process listing.
   const token = process.env.AERGIC_SSH_ASKPASS_TOKEN || "";
-  const request = JSON.stringify({ request: prompt, token }) + "\n";
+  const promptType = process.env.SSH_ASKPASS_PROMPT || "";
+  const request = JSON.stringify({ request: prompt, token, promptType }) + "\n";
   client.write(request);
 });
 
@@ -68,7 +69,16 @@ client.on("data", (data) => {
   if (response.endsWith("\n")) {
     try {
       const parsed = JSON.parse(response.trim());
-      if (parsed.password !== undefined) {
+      if (parsed.confirmed === true) {
+        if ((process.env.SSH_ASKPASS_PROMPT || "") !== "confirm") {
+          process.stdout.write("yes\n");
+        }
+        client.end();
+        process.exit(0);
+      } else if (parsed.confirmed === false) {
+        client.end();
+        process.exit(1);
+      } else if (parsed.password !== undefined) {
         process.stdout.write(parsed.password);
         client.end();
         process.exit(0);

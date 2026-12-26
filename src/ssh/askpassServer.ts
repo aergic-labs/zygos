@@ -30,10 +30,41 @@ export interface AskpassServerDeps {
   /** Show the password prompt to the user. Returns the password or undefined.
    * errorMessage is shown when retrying after a wrong passphrase. */
   showPrompt(prompt: string, errorMessage?: string): Thenable<string | undefined>;
+  /** Show a yes/no confirmation dialog (e.g. host key authenticity).
+   *  When omitted, falls back to showPrompt. Never cached. */
+  showConfirm?(prompt: string): Thenable<boolean>;
   /** Connection the server belongs to (e.g. user@host:port). Host password
    *  cache entries are keyed by this plus the prompt, so the same prompt
    *  text on another host is not a cache hit. */
   scope?: string;
+  /** Whether local SSH key passphrases may be cached and auto-replayed.
+   *  Disable on OpenSSH < 8.5 where remote keyboard-interactive prompts lack
+   *  the `(user@host)` prefix and can spoof local passphrase prompts. */
+  allowPassphraseCache?: boolean;
+}
+
+/** True for OpenSSH host-key or yes/no confirmation prompts (never cached). */
+export function isConfirmPrompt(prompt: string, promptType?: string): boolean {
+  if (promptType === "confirm") return true;
+  const trimmed = prompt.trim();
+  return (
+    /^The authenticity of host /i.test(trimmed) ||
+    /\(yes\/no(?:\/\[fingerprint\])?\)\??$/i.test(trimmed)
+  );
+}
+
+/**
+ * True only for standard password prompts:
+ * - OpenSSH client-generated `<user>@<host>'s password:`
+ * - Standard PAM keyboard-interactive `(user@host) Password:` or `Password:`
+ * Rejects OTP/2FA/PIN/challenge/arbitrary prompts so one-time codes are never cached.
+ */
+export function isCacheablePasswordPrompt(prompt: string): boolean {
+  const trimmed = prompt.trim();
+  return (
+    /'s password:$/i.test(trimmed) ||
+    /^(?:\([^)]+\)\s+)?password:$/i.test(trimmed)
+  );
 }
 
 /** Prompt text is written by the server; key host passwords by destination. */
@@ -202,25 +233,48 @@ export class AskpassServer {
         return;
       }
       const prompt = parsed.request;
+      const promptType = typeof parsed.promptType === "string" ? parsed.promptType : "";
+
+      // Host-key and yes/no confirmation prompts: never cache, show explicit
+      // confirmation UI when provided.
+      if (isConfirmPrompt(prompt, promptType)) {
+        this.logger.info(`[askpass] confirmation prompt: ${prompt}`);
+        let confirmed = false;
+        if (this.deps.showConfirm) {
+          confirmed = await this.deps.showConfirm(prompt);
+        } else {
+          const reply = await this.deps.showPrompt(prompt);
+          confirmed = typeof reply === "string" && /^y(es)?$/i.test(reply.trim());
+        }
+        this.respond(socket, { confirmed });
+        return;
+      }
+
       // Key passphrases are validated against the local key, so the prompt
       // identifies them on its own. Host passwords are scoped to the
       // connection they were typed for.
       const keyPath = parseKeyPath(prompt);
+      const allowKeyCache = this.deps.allowPassphraseCache !== false;
+      const cacheable = keyPath ? allowKeyCache : isCacheablePasswordPrompt(prompt);
       const cacheKey = keyPath ? prompt : scopedPrompt(this.deps.scope, prompt);
 
-      const cached = await getCached(cacheKey);
-      if (cached !== undefined) {
-        this.logger.info(`[askpass] CACHE HIT for: ${prompt}`);
-        this.respond(socket, { password: cached });
-        return;
+      if (cacheable) {
+        const cached = await getCached(cacheKey);
+        if (cached !== undefined) {
+          this.logger.info(`[askpass] CACHE HIT for: ${prompt}`);
+          this.respond(socket, { password: cached });
+          return;
+        }
+        this.logger.info(`[askpass] CACHE MISS for: ${prompt}`);
+      } else {
+        this.logger.info(`[askpass] non-cacheable prompt: ${prompt}`);
       }
-      this.logger.info(`[askpass] CACHE MISS for: ${prompt}`);
 
       // For key passphrases, validate before returning to ssh. ssh-keygen
       // does not retry askpass, so a wrong passphrase returned to ssh is a
       // dead end. Loop here: prompt, validate, re-prompt on failure. Up to
       // 3 attempts. Only cache and return after validation passes.
-      const maxAttempts = keyPath ? 3 : 1;
+      const maxAttempts = keyPath && allowKeyCache ? 3 : 1;
       let lastError: string | undefined;
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -233,15 +287,16 @@ export class AskpassServer {
           return;
         }
 
-        if (!keyPath) {
-          // Non-key prompt (host password). Can't pre-validate. Cache
-          // best-effort and return to ssh.
-          this.hostPrompts.add(cacheKey);
-          const result = await setCached(cacheKey, password);
-          if (!result.stored) {
-            this.logger.info(`[askpass] cache store failed: ${result.error}`);
-          } else {
-            this.logger.info(`[askpass] CACHED host password for: ${prompt}`);
+        if (!keyPath || !allowKeyCache) {
+          // Non-key prompt or uncached passphrase (< OpenSSH 8.5).
+          if (cacheable) {
+            this.hostPrompts.add(cacheKey);
+            const result = await setCached(cacheKey, password);
+            if (!result.stored) {
+              this.logger.info(`[askpass] cache store failed: ${result.error}`);
+            } else {
+              this.logger.info(`[askpass] CACHED host password for: ${prompt}`);
+            }
           }
           this.respond(socket, { password });
           return;

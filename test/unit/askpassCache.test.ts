@@ -423,3 +423,26 @@ describe("master-key migration", () => {
     try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* best effort */ }
   });
 });
+
+describe("clearAll secret erasure (L2)", () => {
+  it("removes prior ciphertext from disk and rotates the master key", async () => {
+    const secrets = makeMockSecrets();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aergic-clear-"));
+    const p = path.join(dir, "askpass.db");
+    await initCache(secrets, p, mockLogger, "test.askpass.clear");
+
+    const keyBefore = await secrets.get("test.askpass.clear");
+    await setCached("user@host's password:", "super-secret-pw");
+    const rawBefore = fs.readFileSync(p, "utf8");
+    expect(rawBefore.length).toBeGreaterThan(0);
+
+    await clearAllCached();
+    const keyAfter = await secrets.get("test.askpass.clear");
+    expect(keyAfter).not.toBe(keyBefore);
+    const rawAfter = fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "";
+    expect(rawAfter).toBe("");
+
+    await disposeCache();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  });
+});

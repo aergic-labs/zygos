@@ -26,7 +26,14 @@ vi.mock("../../src/common/temp", async () => ({
   },
 }));
 
-import { AskpassServer } from "../../src/ssh/askpassServer";
+import {
+  AskpassServer,
+  isCacheablePasswordPrompt,
+  isConfirmPrompt,
+} from "../../src/ssh/askpassServer";
+import { buildAskpassEnv } from "../../src/ssh/askpassEnv";
+import { parseOpenSshVersion, isOpenSshAtLeast } from "../../src/ssh/sshVersion";
+import { spawn } from "node:child_process";
 import { initCache, disposeCache } from "../../src/ssh/askpassCache";
 
 const mockLogger = {
@@ -338,6 +345,139 @@ describe("AskpassServer host password cache scoping", () => {
       });
       expect(JSON.parse(response.trim())).toEqual({ password: "secret" });
       expect(show).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("caches standard password and PAM password prompts, but never OTP/2FA prompts (L3)", async () => {
+    expect(isCacheablePasswordPrompt("alice@example.com's password:")).toBe(true);
+    expect(isCacheablePasswordPrompt("(alice@example.com) Password: ")).toBe(true);
+    expect(isCacheablePasswordPrompt("Password:")).toBe(true);
+    expect(isCacheablePasswordPrompt("(alice@example.com) Verification code: ")).toBe(false);
+    expect(isCacheablePasswordPrompt("Enter PIN for authenticator:")).toBe(false);
+    expect(isCacheablePasswordPrompt("Duo two-factor login:")).toBe(false);
+
+    const show = vi.fn().mockResolvedValueOnce("111111").mockResolvedValueOnce("222222");
+    const server = new AskpassServer(mockLogger as any, {
+      scope: "otp@host:22",
+      showPrompt: show,
+    });
+    const handle = await server.start();
+    try {
+      const r1 = await sendRequest(handle, "(otp@host) Verification code: ", server.token);
+      const r2 = await sendRequest(handle, "(otp@host) Verification code: ", server.token);
+      expect(r1).toEqual({ password: "111111" });
+      expect(r2).toEqual({ password: "222222" });
+      expect(show).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("routes host-key confirmation prompts to showConfirm and never caches them (L3)", async () => {
+    expect(isConfirmPrompt("Are you sure you want to continue connecting (yes/no/[fingerprint])?")).toBe(true);
+    expect(isConfirmPrompt("anything", "confirm")).toBe(true);
+
+    const showPrompt = vi.fn();
+    const showConfirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const server = new AskpassServer(mockLogger as any, {
+      scope: "confirm@host:22",
+      showPrompt,
+      showConfirm,
+    });
+    const handle = await server.start();
+    try {
+      const r1 = await sendRaw(
+        handle,
+        JSON.stringify({
+          request: "The authenticity of host 'example.com' can't be established.",
+          token: server.token,
+          promptType: "confirm",
+        }) + "\n",
+      );
+      const r2 = await sendRaw(
+        handle,
+        JSON.stringify({
+          request: "The authenticity of host 'example.com' can't be established.",
+          token: server.token,
+          promptType: "confirm",
+        }) + "\n",
+      );
+      expect(r1).toEqual({ confirmed: true });
+      expect(r2).toEqual({ confirmed: false });
+      expect(showConfirm).toHaveBeenCalledTimes(2);
+      expect(showPrompt).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("does not cache or replay passphrases when allowPassphraseCache is false (L1)", async () => {
+    expect(parseOpenSshVersion("OpenSSH_8.4p1, OpenSSL 1.1.1")).toEqual({ major: 8, minor: 4 });
+    expect(parseOpenSshVersion("OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2")).toEqual({ major: 8, minor: 1 });
+    expect(isOpenSshAtLeast({ major: 8, minor: 4 }, 8, 5)).toBe(false);
+    expect(isOpenSshAtLeast({ major: 8, minor: 5 }, 8, 5)).toBe(true);
+    expect(isOpenSshAtLeast({ major: 9, minor: 0 }, 8, 5)).toBe(true);
+
+    const show = vi.fn().mockResolvedValueOnce("pp1").mockResolvedValueOnce("pp2");
+    const server = new AskpassServer(mockLogger as any, {
+      scope: "old@host:22",
+      allowPassphraseCache: false,
+      showPrompt: show,
+    });
+    const handle = await server.start();
+    try {
+      const prompt = "Enter passphrase for key '/home/u/.ssh/id_ed25519':";
+      const r1 = await sendRequest(handle, prompt, server.token);
+      const r2 = await sendRequest(handle, prompt, server.token);
+      expect(r1).toEqual({ password: "pp1" });
+      expect(r2).toEqual({ password: "pp2" });
+      expect(show).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("uses Node preload on Windows instead of askpass.cmd and passes malicious prompt safely (H1)", async () => {
+    const preloadPath = path.resolve(__dirname, "../../scripts/askpass/askpass-preload.mjs");
+    const mainPath = path.resolve(__dirname, "../../scripts/askpass/askpass-main.js");
+    const seenPrompts: string[] = [];
+    const server = new AskpassServer(mockLogger as any, {
+      scope: "win@host:22",
+      showPrompt: async (p) => {
+        seenPrompts.push(p);
+        return "win-secret";
+      },
+    });
+    const handle = await server.start();
+    try {
+      const launch = buildAskpassEnv({
+        handle,
+        token: server.token,
+        nodePath: process.execPath,
+        askpassScript: preloadPath,
+        askpassMain: mainPath,
+        platform: "win32",
+      });
+      expect(launch.env.SSH_ASKPASS).toBe(process.execPath);
+      expect(launch.env.SSH_ASKPASS).not.toContain(".cmd");
+      expect(launch.env.NODE_OPTIONS).toContain("--import=file://");
+
+      const maliciousPrompt = '(user@host) x" & echo INJECTED & rem "';
+      const child = await new Promise<{ status: number | null; stdout: string }>((resolve, reject) => {
+        const proc = spawn(launch.env.SSH_ASKPASS, [maliciousPrompt], {
+          env: { ...process.env, ...launch.env },
+        });
+        let stdout = "";
+        proc.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
+        proc.on("error", reject);
+        proc.on("close", (status) => resolve({ status, stdout }));
+      });
+      expect(child.status).toBe(0);
+      expect(child.stdout).toBe("win-secret");
+      expect(child.stdout).not.toContain("INJECTED");
+      expect(seenPrompts).toEqual([maliciousPrompt]);
     } finally {
       await server.stop();
     }

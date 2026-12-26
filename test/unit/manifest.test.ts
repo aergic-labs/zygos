@@ -62,9 +62,9 @@ describe("manifest scopes", () => {
 });
 
 describe("auth file forwarding", () => {
-  it("defaults to on (opt-out)", () => {
+  it("defaults to prompt (per-host consent)", () => {
     const def = (props["zygos.forwardAuthToken"] as { default?: unknown })?.default;
-    expect(def).toBe(true);
+    expect(def).toBe("prompt");
   });
 });
 

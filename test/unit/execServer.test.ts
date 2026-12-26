@@ -267,4 +267,19 @@ describe("SshExecServer.spawn", () => {
     await expect(server.kill(-5)).rejects.toThrow(/Invalid processId/);
     await expect(server.kill(1.5)).rejects.toThrow(/Invalid processId/);
   });
+
+  it("redacts env var values in spawn logs (L5)", async () => {
+    const conn = new MockSshConnection();
+    const logged: string[] = [];
+    const logger = {
+      ...noopLogger,
+      info: (msg: string) => logged.push(msg),
+    };
+    const server = new SshExecServer(conn as any, undefined, logger as any);
+    await server.spawn("echo", ["hi"], { env: { API_TOKEN: "s3cr3t-value" } });
+    const spawnLog = logged.find((m) => m.includes("[execServer] spawn:"));
+    expect(spawnLog).toBeDefined();
+    expect(spawnLog).toContain("API_TOKEN=<redacted>");
+    expect(spawnLog).not.toContain("s3cr3t-value");
+  });
 });

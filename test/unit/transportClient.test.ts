@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -405,7 +406,7 @@ async function waitForPortFile(
 describe("TransportClient error handling and lifecycle", () => {
   const token = "aa".repeat(32);
 
-  function fakeSocket() {
+  function fakeSocket(opts?: { autoHandshake?: boolean; onAfterHandshakeWrite?: (chunk: Buffer) => boolean }) {
     const ee = new EventEmitter() as EventEmitter & {
       write: (chunk: Buffer) => boolean;
       end: () => void;
@@ -413,7 +414,30 @@ describe("TransportClient error handling and lifecycle", () => {
       destroyed: boolean;
     };
     ee.destroyed = false;
-    ee.write = () => true;
+    let stage: "hello" | "clientMac" | "op" = opts?.autoHandshake ? "hello" : "op";
+    const key = Buffer.from(token, "hex");
+    ee.write = (chunk: Buffer) => {
+      if (stage === "hello") {
+        stage = "clientMac";
+        const clientNonce = chunk.subarray(1, 33);
+        const serverNonce = Buffer.alloc(32, 0x33);
+        const serverMac = crypto
+          .createHmac("sha256", key)
+          .update("zygos-srv:")
+          .update(clientNonce)
+          .update(serverNonce)
+          .digest();
+        queueMicrotask(() => {
+          ee.emit("data", Buffer.concat([serverNonce, serverMac]));
+        });
+        return true;
+      }
+      if (stage === "clientMac") {
+        stage = "op";
+        return true;
+      }
+      return opts?.onAfterHandshakeWrite ? opts.onAfterHandshakeWrite(chunk) : true;
+    };
     ee.end = () => {};
     ee.destroy = () => {
       ee.destroyed = true;
@@ -422,44 +446,99 @@ describe("TransportClient error handling and lifecycle", () => {
   }
 
   it("openGetFile rejects onEnd when socket errors mid-stream", async () => {
-    const sock = fakeSocket();
+    let activeSock: ReturnType<typeof fakeSocket> | undefined;
     const client = new TransportClient({
       socksPort: 0,
       port: 0,
       token,
       heartbeatIntervalMs: 60_000,
       connectFn: async () => {
-        setTimeout(() => {
-          sock.emit("data", Buffer.from([0, 0, 0, 0, 0]));
-        }, 0);
-        return sock as unknown as net.Socket;
+        let opSent = false;
+        const s = fakeSocket({
+          autoHandshake: true,
+          onAfterHandshakeWrite: () => {
+            if (!opSent) {
+              opSent = true;
+              setTimeout(() => {
+                s.emit("data", Buffer.from([0, 0, 0, 0, 0]));
+              }, 0);
+            }
+            return true;
+          },
+        });
+        activeSock = s;
+        return s as unknown as net.Socket;
       },
     });
     client.dispose();
 
     const { onEnd } = await client.openGetFile("/tmp/file");
-    sock.emit("error", new Error("connection reset"));
+    activeSock!.emit("error", new Error("connection reset"));
     await expect(onEnd).rejects.toThrow("connection reset");
   });
 
   it("putFile rejects when socket closes during drain", async () => {
-    const sock = fakeSocket();
-    sock.write = () => {
-      queueMicrotask(() => sock.emit("close"));
-      return false;
-    };
     const client = new TransportClient({
       socksPort: 0,
       port: 0,
       token,
       heartbeatIntervalMs: 60_000,
-      connectFn: async () => sock as unknown as net.Socket,
+      connectFn: async () => {
+        let opWrites = 0;
+        const s = fakeSocket({
+          autoHandshake: true,
+          onAfterHandshakeWrite: () => {
+            opWrites++;
+            // Header + args are the first two writes; fail on the body write.
+            if (opWrites >= 3) {
+              queueMicrotask(() => s.emit("close"));
+              return false;
+            }
+            return true;
+          },
+        });
+        return s as unknown as net.Socket;
+      },
     });
     client.dispose();
 
     await expect(
       client.putFile("/tmp/file", Buffer.alloc(1024)),
     ).rejects.toThrow("connection closed during write");
+  });
+
+  it("rejects an impersonating listener that replies with bogus bytes instead of valid serverMac (H2)", async () => {
+    const perConnWrites: Buffer[][] = [];
+    const sockets: Array<ReturnType<typeof fakeSocket>> = [];
+    const client = new TransportClient({
+      socksPort: 0,
+      port: 0,
+      token,
+      heartbeatIntervalMs: 60_000,
+      connectFn: async () => {
+        const writes: Buffer[] = [];
+        perConnWrites.push(writes);
+        const s = fakeSocket();
+        sockets.push(s);
+        s.write = (chunk: Buffer) => {
+          writes.push(Buffer.from(chunk));
+          if (writes.length === 1) {
+            // Rogue server sends 64 bytes of zeros (does not know the secret).
+            queueMicrotask(() => s.emit("data", Buffer.alloc(64, 0)));
+          }
+          return true;
+        };
+        return s as unknown as net.Socket;
+      },
+    });
+    client.dispose();
+
+    await expect(client.health()).rejects.toThrow(/server authentication failed/);
+    // Every connection sent only clientHello (33 bytes) and NEVER sent clientMac or any op payload.
+    const lastWrites = perConnWrites[perConnWrites.length - 1]!;
+    expect(lastWrites.length).toBe(1);
+    expect(lastWrites[0]!.length).toBe(33);
+    expect(sockets[sockets.length - 1]!.destroyed).toBe(true);
   });
 
   it("dispose suppresses onUnreachable from in-flight health failures", async () => {

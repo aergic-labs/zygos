@@ -5,7 +5,11 @@
 //
 // Protocol, one op per connection:
 //
-//	request:  [token:32][op:u8][flags:u8][argLen:u32][args]
+//	handshake (mutual HMAC-SHA256, raw secret never on the wire):
+//	  C -> S: [protoVersion:u8 (2)][clientNonce:32]
+//	  S -> C: [serverNonce:32][HMAC-SHA256(key, "zygos-srv:"||clientNonce||serverNonce):32]
+//	  C -> S: [HMAC-SHA256(key, "zygos-cli:"||serverNonce||clientNonce):32]
+//	request:  [op:u8][flags:u8][argLen:u32][args]
 //	response: [status:u8][argLen:u32][args]
 //
 // args is JSON for the small ops. For the streaming ops the body follows
@@ -19,7 +23,9 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
@@ -32,6 +38,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -77,9 +84,22 @@ const (
 	streamExit   = 2
 )
 
-// tokenLen is the raw bearer length on the wire. The token file holds it
-// hex-encoded (2*tokenLen chars).
-const tokenLen = 32
+// tokenLen is the raw shared secret and nonce length (32 bytes).
+// The meta file holds the secret hex-encoded (2*tokenLen chars).
+const (
+	tokenLen       = 32
+	protoVersion   = 2
+	serverMacLabel = "zygos-srv:"
+	clientMacLabel = "zygos-cli:"
+)
+
+func computeMAC(key []byte, label string, a, b []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(label))
+	mac.Write(a)
+	mac.Write(b)
+	return mac.Sum(nil)
+}
 
 // maxArgLen caps per-request JSON arg allocations.
 const maxArgLen = 16 << 20
@@ -134,6 +154,14 @@ func main() {
 	lastAct = time.Now()
 	go idleWatch()
 
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		removeMetaFile()
+		os.Exit(0)
+	}()
+
 	logf("listening on 127.0.0.1:%d", actual)
 	for {
 		conn, err := ln.Accept()
@@ -151,17 +179,43 @@ var unauthenticatedReadTimeout = 10 * time.Second
 func handleConn(conn net.Conn) {
 	defer conn.Close()
 
-	// An unauthenticated peer gets a short window for the token and request
-	// header, and does not reset the idle timer until it authenticates.
-	if err := conn.SetReadDeadline(time.Now().Add(unauthenticatedReadTimeout)); err != nil {
+	// An unauthenticated peer gets a short window for the mutual HMAC
+	// handshake and request header, and does not reset the idle timer
+	// until it proves knowledge of the shared secret.
+	if err := conn.SetDeadline(time.Now().Add(unauthenticatedReadTimeout)); err != nil {
 		return
 	}
 
-	tok := make([]byte, tokenLen)
-	if _, err := io.ReadFull(conn, tok); err != nil {
+	// 1. Client sends [protoVersion:1][clientNonce:32].
+	cHello := make([]byte, 1+tokenLen)
+	if _, err := io.ReadFull(conn, cHello); err != nil {
 		return
 	}
-	if subtle.ConstantTimeCompare(tok, bearer) != 1 {
+	if cHello[0] != protoVersion {
+		return
+	}
+	clientNonce := cHello[1:]
+
+	// 2. Server replies [serverNonce:32][serverMac:32].
+	serverNonce := make([]byte, tokenLen)
+	if _, err := rand.Read(serverNonce); err != nil {
+		return
+	}
+	serverMac := computeMAC(bearer, serverMacLabel, clientNonce, serverNonce)
+	sHello := make([]byte, 0, tokenLen*2)
+	sHello = append(sHello, serverNonce...)
+	sHello = append(sHello, serverMac...)
+	if _, err := conn.Write(sHello); err != nil {
+		return
+	}
+
+	// 3. Client proves knowledge of the secret with [clientMac:32].
+	clientMac := make([]byte, tokenLen)
+	if _, err := io.ReadFull(conn, clientMac); err != nil {
+		return
+	}
+	expectedClientMac := computeMAC(bearer, clientMacLabel, serverNonce, clientNonce)
+	if subtle.ConstantTimeCompare(clientMac, expectedClientMac) != 1 {
 		return
 	}
 
@@ -177,7 +231,7 @@ func handleConn(conn net.Conn) {
 	}()
 	// Authenticated: long-running ops must not be cut by the handshake
 	// deadline.
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return
 	}
 	op := hdr[0]
@@ -599,18 +653,20 @@ func doKill(conn net.Conn, args []byte) {
 // tunnel-port + tunnel-pid + tunnel-token triple. Written once at startup;
 // the resolver reads it via a single `cat` (control shell) or waitForFile op.
 type metaFileJSON struct {
-	Port  int    `json:"port"`
-	PID   int    `json:"pid"`
-	Token string `json:"token"` // hex-encoded bearer
+	Port         int    `json:"port"`
+	PID          int    `json:"pid"`
+	Token        string `json:"token"` // hex-encoded shared secret
+	ProtoVersion int    `json:"protoVersion"`
 }
 
 // writeMetaFile writes the port/pid/token JSON atomically (temp + rename) so
 // a reader never sees a partial file. Mode 0600: the token is a secret.
 func writeMetaFile(path string, port, pid int, bearer []byte) error {
 	b, err := json.Marshal(metaFileJSON{
-		Port:  port,
-		PID:   pid,
-		Token: hex.EncodeToString(bearer),
+		Port:         port,
+		PID:          pid,
+		Token:        hex.EncodeToString(bearer),
+		ProtoVersion: protoVersion,
 	})
 	if err != nil {
 		return err
@@ -667,10 +723,19 @@ func doWaitFile(conn net.Conn, args []byte) {
 	}
 }
 
+func removeMetaFile() {
+	if *metaFile != "" {
+		_ = os.Remove(*metaFile)
+	}
+}
+
 // --- helpers ---
 
 func envSlice(m map[string]string) []string {
-	out := make([]string, 0, len(m))
+	// Merge onto inherited environment so PATH/HOME remain intact.
+	base := os.Environ()
+	out := make([]string, 0, len(base)+len(m))
+	out = append(out, base...)
 	for k, v := range m {
 		out = append(out, k+"="+v)
 	}
@@ -740,6 +805,7 @@ func idleWatch() {
 		actMu.Unlock()
 		if since > time.Duration(*idleMs)*time.Millisecond {
 			logf("idle timeout, exiting")
+			removeMetaFile()
 			os.Exit(0)
 		}
 	}
