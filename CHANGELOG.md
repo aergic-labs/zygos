@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The kiro build (`aergic.zygos-kiro`) is now disabled. On startup it prompts to install `Zygos Remote SSH` (`aergic.zygos-vscodium`), or to uninstall itself if the replacement is already installed.
+- `Zygos Remote SSH` (`aergic.zygos-vscodium`) now includes Kiro runtime and auth-file support and is renamed as the single build for all supported editors.
+
 ## [0.11.0] - 2026-12-26
 
 ### Added

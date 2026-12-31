@@ -1,23 +1,13 @@
 {
   "name": "zygos-kiro",
   "displayName": "Zygos Remote SSH for Kiro",
-  "description": "Remote SSH for Kiro. Uses stock OpenSSH, automatic configuration with no complex setup.",
-  "keywords": [
-    "kiro",
-    "remote ssh",
-    "remote-ssh",
-    "ssh",
-    "remote",
-    "remote development"
-  ],
+  "description": "Zygos disabled package, see aergic.zygos-vscodium instead.",
+  "keywords": [],
   "__strip": {
+    "contributes": true,
     "activationEvents": [
-      "onCommand:zygos.testDownloadUrl"
-    ],
-    "commands": [
-      "zygos.testDownloadUrl",
-      "zygos.showConflictInfo"
-    ],
-    "configuration": []
+      "onResolveRemoteAuthority:ssh-remote",
+      "onResolveRemoteAuthority:zygos-remote"
+    ]
   }
 }

@@ -366,7 +366,7 @@
             }
           ],
           "default": "prompt",
-          "description": "Control copying local IDE sign-in credentials (e.g. Kiro SSO token and client registration) to remote hosts. Copied files persist on the remote after disconnect.",
+          "description": "Control copying local IDE sign-in credentials to remote hosts. Copied files persist on the remote after disconnect.",
           "order": 24,
           "scope": "application"
         },

@@ -3,11 +3,16 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import type { PlatformAdapter } from "./types";
 import { readProductJson } from "./index";
 import { resolveNearestVsCodiumVersion } from "../remote/vscodiumFeed";
 import type { DownloadUrlResult } from "./downloadTypes";
+
+const LOCAL_KIRO_AUTH_TOKEN_PATH = ".aws/sso/cache/kiro-auth-token.json";
 
 const VSCODIUM_GITHUB_BASE =
   "https://github.com/VSCodium/vscodium/releases/download";
@@ -28,6 +33,7 @@ interface ForkConfig {
   argvDataFolderNames: string[];
   remoteExtensionsDirs: string[];
   needsArgvPatch: boolean;
+  hasAuthFiles?: boolean;
 }
 
 const VSCODIUM_CONFIG: ForkConfig = {
@@ -93,6 +99,17 @@ const BOB_CONFIG: ForkConfig = {
   needsArgvPatch: true,
 };
 
+const KIRO_CONFIG: ForkConfig = {
+  name: "Kiro",
+  dataFolderName: ".kiro",
+  serverDataFolderName: ".kiro-server",
+  serverApplicationName: "kiro-server",
+  argvDataFolderNames: [".kiro"],
+  remoteExtensionsDirs: [".kiro-server/extensions"],
+  needsArgvPatch: true,
+  hasAuthFiles: true,
+};
+
 // vscode-oss (microsoft/vscode OSS build) ships no reh tarballs. Use
 // VSCodium's reh tarballs at the highest release <= the local version.
 // Commit patching after extraction aligns the tarball's product.json with
@@ -120,6 +137,7 @@ function detectFork(): ForkConfig {
     if (name.includes("antigravity")) return ANTIGRAVITY_CONFIG;
     if (name.includes("qoder")) return QODER_CONFIG;
     if (name.includes("bob")) return BOB_CONFIG;
+    if (name.includes("kiro")) return KIRO_CONFIG;
   } catch {
     // fall through to vscodium default
   }
@@ -203,9 +221,9 @@ async function fetchTraeVersion(
  * applicationName at construction time and selects the appropriate fork
  * config (data folders, argv patching, server names, download URL logic).
  *
- * Supported: VSCodium, code-oss, Trae, Devin,
- * Antigravity, Qoder, Bob. The `zygos.serverDownload` object setting overrides
- * automatic detection when mode="custom" (handled in getProductInfo).
+ * Supported: VSCodium, IBM Bob, Trae, Devin, Qoder, Antigravity, code-oss,
+ * Kiro. The `zygos.serverDownload` object setting overrides automatic
+ * detection when mode="custom" (handled in getProductInfo).
  */
 export class VscodiumAdapter implements PlatformAdapter {
   private readonly fork: ForkConfig = detectFork();
@@ -213,6 +231,48 @@ export class VscodiumAdapter implements PlatformAdapter {
   readonly dataFolderName = this.fork.dataFolderName;
   readonly serverDataFolderName = this.fork.serverDataFolderName;
   readonly serverApplicationName = this.fork.serverApplicationName;
+
+  /**
+   * Read local IDE sign-in credentials for forks that expose them (currently
+   * Kiro: SSO token plus the `clientIdHash` client-registration sibling so the
+   * remote can refresh on its own instead of signing out ~1h in).
+   */
+  readAuthFiles(): { path: string; content: string }[] {
+    if (!this.fork.hasAuthFiles) return [];
+
+    const cacheDir = path.join(os.homedir(), ".aws", "sso", "cache");
+    const tokenAbsPath = path.join(cacheDir, "kiro-auth-token.json");
+    if (!fs.existsSync(tokenAbsPath)) return [];
+
+    let tokenContent: string;
+    try {
+      tokenContent = fs.readFileSync(tokenAbsPath, "utf-8");
+    } catch {
+      return [];
+    }
+    const files: { path: string; content: string }[] = [
+      { path: LOCAL_KIRO_AUTH_TOKEN_PATH, content: tokenContent },
+    ];
+
+    try {
+      const token = JSON.parse(tokenContent);
+      const hash =
+        typeof token?.clientIdHash === "string" ? token.clientIdHash : "";
+      if (hash && /^[a-f0-9]+$/i.test(hash)) {
+        const regAbsPath = path.join(cacheDir, `${hash}.json`);
+        if (fs.existsSync(regAbsPath)) {
+          files.push({
+            path: `.aws/sso/cache/${hash}.json`,
+            content: fs.readFileSync(regAbsPath, "utf-8"),
+          });
+        }
+      }
+    } catch {
+      // Token isn't valid JSON or doesn't expose clientIdHash.
+      // Token alone still works until expiry.
+    }
+    return files;
+  }
 
   async getServerDownloadUrl(
     commit: string,
@@ -229,6 +289,11 @@ export class VscodiumAdapter implements PlatformAdapter {
         return { url: this.antigravityDownloadUrl(commit, quality, os, arch), type: "auto" };
       case QODER_CONFIG:
         return { url: this.qoderDownloadUrl(commit, os, arch), type: "auto" };
+      case KIRO_CONFIG:
+        return {
+          url: `https://prod.download.desktop.kiro.dev/releases/remotes/${commit}/kiro-reh-${os}-${arch}.tar.gz`,
+          type: "auto",
+        };
       case VSCODE_OSS_CONFIG:
         return { url: await this.vscodeOssDownloadUrl(os, arch), type: "auto" };
       case VSCODIUM_CONFIG:

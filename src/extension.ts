@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 
 import * as vscode from "vscode";
 import { detectPlatform, getProductInfo, readProductJson } from "./platform";
+import { showDeprecationNotice } from "./lifecycle/deprecation";
 import { Logger } from "./common/logger";
 import { disposeSocketDir } from "./common/temp";
 import { cacheDir } from "./common/appDirs";
@@ -52,6 +53,18 @@ export async function activate(
 ): Promise<void> {
   const logger = new Logger("Zygos");
   context.subscriptions.push(logger);
+
+  // Disabled builds (kiro) show the notice and register nothing else.
+  // Run before detectPlatform/isValidRuntime so a kiro VSIX in VSCodium
+  // gets the notice instead of a runtime-mismatch error.
+  const deprecation = await showDeprecationNotice(context);
+  if (deprecation.deprecated) {
+    logger.info(
+      `[activate] ${deprecation.selfId} is disabled (replacementInstalled=${deprecation.replacementInstalled}); skipping activation`,
+    );
+    return;
+  }
+
   const platform = detectPlatform();
 
   // Bail if this extension was loaded into the wrong editor.
