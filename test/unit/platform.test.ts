@@ -552,4 +552,57 @@ describe("getProductInfo", () => {
     const info = getProductInfo(new VscodiumAdapter());
     expect(info.release).toBe("deadbeef");
   });
+
+  it("detects Kiro fork in VscodiumAdapter, reads auth files + sibling, and returns empty checksum config", async () => {
+    writeProductJson({ applicationName: "kiro", commit: "abc123" });
+    const adapter = new VscodiumAdapter();
+    expect(adapter.name).toBe("Kiro");
+    expect(adapter.dataFolderName).toBe(".kiro");
+    expect(adapter.serverDataFolderName).toBe(".kiro-server");
+    expect(adapter.serverApplicationName).toBe("kiro-server");
+    expect(adapter.getChecksumConfig()).toEqual({});
+
+    const { url, type } = await adapter.getServerDownloadUrl(
+      "abc123",
+      "stable",
+      "linux",
+      "x64",
+    );
+    expect(type).toBe("auto");
+    expect(url).toBe(
+      "https://prod.download.desktop.kiro.dev/releases/remotes/abc123/kiro-reh-linux-x64.tar.gz",
+    );
+
+    withSandboxHome((home) => {
+      const cacheDir = path.join(home, ".aws", "sso", "cache");
+      fs.mkdirSync(cacheDir, { recursive: true });
+      const hash = "deadbeef0123";
+      fs.writeFileSync(
+        path.join(cacheDir, "kiro-auth-token.json"),
+        JSON.stringify({ token: "secret", clientIdHash: hash }),
+      );
+      fs.writeFileSync(
+        path.join(cacheDir, `${hash}.json`),
+        JSON.stringify({ clientId: "id", clientSecret: "sec" }),
+      );
+      const files = adapter.readAuthFiles();
+      expect(files).toHaveLength(2);
+      expect(files[0].path).toBe(".aws/sso/cache/kiro-auth-token.json");
+      expect(files[1].path).toBe(`.aws/sso/cache/${hash}.json`);
+    });
+  });
+
+  it("VscodiumAdapter.readAuthFiles returns [] on non-Kiro forks", () => {
+    writeProductJson({ applicationName: "codium" });
+    const adapter = new VscodiumAdapter();
+    withSandboxHome((home) => {
+      const cacheDir = path.join(home, ".aws", "sso", "cache");
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(cacheDir, "kiro-auth-token.json"),
+        '{"token":"secret"}',
+      );
+      expect(adapter.readAuthFiles()).toEqual([]);
+    });
+  });
 });

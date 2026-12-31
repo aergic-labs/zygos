@@ -9,9 +9,9 @@ OpenSSH.
 
 ## Supported editors
 
-- Running [Kiro](https://kiro.dev)? Install [Zygos for Kiro](https://open-vsx.org/extension/aergic/zygos-kiro).
-- Anything else? Install [Zygos for VSCodium](https://open-vsx.org/extension/aergic/zygos-vscodium).
-  Supports: VSCodium, code-oss, Trae, Devin, Antigravity, Qoder, IBM Bob, and other VS Code forks.
+Install [Zygos Remote SSH](https://open-vsx.org/extension/aergic/zygos-vscodium),
+the combined build covering VSCodium, IBM Bob, Trae, Devin, Qoder, Antigravity,
+code-oss / VSCode-OSS, Kiro, and other VS Code forks.
 
 <!-- BEGIN:features -->
 ## Features
@@ -27,7 +27,7 @@ OpenSSH.
 - **Auto-detected server download** - reads `product.json` to build the
   correct server tarball URL per fork. Server tarballs are checksum-verified
   before extraction when the fork publishes checksums (SHA-256 for VSCodium,
-  code-oss, and Devin; MD5 for Trae and Qoder; Kiro, Antigravity, and IBM Bob
+  code-oss, and Devin; MD5 for Trae and Qoder; Antigravity, IBM Bob, and Kiro
   do not publish upstream checksums). A configuration wizard lets you override
   with a custom template and test it before applying.
 - **Server bootstrap** - vendored busybox provides a known POSIX env on
@@ -60,9 +60,9 @@ development stack: SSH host + devcontainer chaining via `resolveExecServer`.
 ## Why
 
 Microsoft's Remote-SSH extension is closed-source and locked to VS Code.
-Zygos provides the same functionality for Kiro and VSCodium by shelling
-out to the system `ssh` binary and implementing the VS Code resolver API
-from scratch.
+Zygos provides the same functionality for VSCodium and other VS Code forks by
+shelling out to the system `ssh` binary and implementing the VS Code resolver
+API from scratch.
 
 ## Requirements
 
@@ -161,7 +161,7 @@ cached sessions and transports so the next connect starts fresh.
 | `zygos.defaultExtensions` | `[]` | Extension IDs to install on every SSH host. |
 | `zygos.httpProxy` | `""` | HTTP proxy URL to forward to the remote server. |
 | `zygos.httpsProxy` | `""` | HTTPS proxy URL to forward to the remote server. |
-| `zygos.forwardAuthToken` | `"prompt"` | Copy local IDE sign-in credentials (Kiro `~/.aws/sso/cache/kiro-auth-token.json` and client registration) to remote hosts: `prompt` (ask once per host), `always`, or `never`. Copied files persist on the remote after disconnect; remove them on the remote or set to `never` to revoke. |
+| `zygos.forwardAuthToken` | `"prompt"` | Copy local IDE sign-in credentials (when the editor exposes them) to remote hosts: `prompt` (ask once per host), `always`, or `never`. Copied files persist on the remote after disconnect; remove them on the remote or set to `never` to revoke. |
 | `zygos.handshakeTimeout` | `30` | Total timeout in seconds for the complete connection sequence. |
 | `zygos.tcpTimeout` | `15` | Maximum time in seconds to wait for the initial TCP connection. 0 = system default. |
 | `zygos.sessionKeyRotationDays` | `7` | Days before the persistent connection master key rotates. 0 = never. |

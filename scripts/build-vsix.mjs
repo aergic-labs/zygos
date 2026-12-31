@@ -308,6 +308,10 @@ function mergeContributes(baseC, overC) {
  * Removes commands, activationEvents, and configuration properties by id/key.
  */
 function stripFromMerged(merged, strip) {
+  if (strip.contributes === true) {
+    delete merged.contributes;
+  }
+
   const strippedCommands = new Set(strip.commands ?? []);
 
   if (strippedCommands.size > 0 && merged.contributes?.commands) {

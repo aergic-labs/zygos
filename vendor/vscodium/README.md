@@ -1,9 +1,17 @@
-# Zygos Remote SSH for VSCodium
+# Zygos Remote SSH
 
 {{section:intro}}
 
-Supports VSCodium, code-oss, Trae, Devin, Antigravity, Qoder, and IBM Bob,
-detected at runtime from `product.json` `applicationName`.
+## Supported editors
+
+- VSCodium
+- IBM Bob
+- Trae
+- Devin
+- Qoder
+- Antigravity
+- code-oss / VSCode-OSS
+- Kiro
 
 {{section:zygos-integration}}
 
@@ -11,14 +19,14 @@ detected at runtime from `product.json` `applicationName`.
 
 ## Requirements
 
-- [VSCodium](https://vscodium.com) (or code-oss)
+- A supported VS Code family editor (see above)
 - An `ssh` binary on your PATH (OpenSSH 8.5+ recommended).
 
 Everything else is bundled with the extension.
 
 ## Getting started
 
-1. Install this extension in VSCodium.
+1. Install this extension in your editor.
 2. Run **Zygos Remote SSH: Connect to SSH Host...**
 3. Enter `user@host` (or an `~/.ssh/config` alias).
 4. A new window opens on the remote. The first connect downloads the
